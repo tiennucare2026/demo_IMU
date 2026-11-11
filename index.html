@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IMU Posture Recognition Demo | IMU 자세 인식 시스템</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            cyber: {
+              cyan: '#00f3ff',
+              emerald: '#10b981',
+              amber: '#f59e0b',
+              red: '#ef4444',
+              purple: '#8b5cf6',
+              dark: '#07090e',
+              card: '#0f172a'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Google Fonts & Custom CSS -->
+  <link rel="stylesheet" href="css/style.css?v=4.2">
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="min-h-screen flex flex-col text-slate-100 light-theme">
+
+  <!-- ================= TOP HEADER ================= -->
+  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40 px-4 lg:px-8 py-3">
+    <div class="max-w-5xl mx-auto flex items-center justify-between">
+      <!-- Logo & Titles -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+          <i data-lucide="activity" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
+            <span data-i18n="appTitle">IMU POSTURE RECOGNITION SYSTEM</span>
+            <span class="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">v1.0 Live</span>
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block" data-i18n="appSubtitle">
+            Real-time IMU wearable sensor posture recognition demo result
+          </p>
+        </div>
+      </div>
+
+      <!-- Header Controls -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Device Live / Disconnect Indicator -->
+        <div id="connection-source-container" class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs transition-all duration-300">
+          <span id="connection-source-dot" class="w-2 h-2 rounded-full bg-red-500 beacon-dot"></span>
+          <span id="connection-source-badge" class="font-mono text-red-500 font-bold" data-i18n="disconnected">Disconnected</span>
+        </div>
+
+        <!-- Language Switcher (EN <-> KO) -->
+        <button id="btn-toggle-lang" class="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-800 border border-slate-700 hover:border-cyan-500/50 text-cyan-300 transition cursor-pointer shadow-sm">
+          KO
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ================= ERGONOMIC ALERT BANNER ================= -->
+  <div id="ergonomic-alert-box" class="hidden bg-gradient-to-r from-amber-950/80 via-amber-900/40 to-slate-950 border-b border-amber-500/40 px-4 py-2 text-center text-xs text-amber-200 transition-all">
+    <div class="max-w-4xl mx-auto flex items-center justify-center gap-2">
+      <i data-lucide="alert-circle" class="w-4 h-4 text-amber-400 shrink-0"></i>
+      <span id="ergonomic-alert-msg">Warning: Lumbar flexion for too long (>15s). Keep spine aligned!</span>
+    </div>
+  </div>
+
+  <!-- ================= MAIN DEMO DASHBOARD ================= -->
+  <main class="flex-1 max-w-5xl w-full mx-auto p-3 sm:p-6 flex flex-col gap-3.5 sm:gap-5">
+
+    <!-- UURT DEVICE REALTIME TELEMETRY BAR (REMOTE DEVICE IP & PROTOCOL) -->
+    <div id="uurt-telemetry-bar" class="glass-panel rounded-2xl p-3 sm:px-4 border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md">
+      <!-- Left: Socket Indicator & Connection Status -->
+      <div class="flex items-center gap-2.5">
+        <span id="uurt-socket-dot" class="w-2.5 h-2.5 rounded-full bg-red-500 beacon-dot shrink-0"></span>
+        <span class="font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5 shrink-0">
+          <i id="uurt-radio-icon" data-lucide="radio" class="w-4 h-4 text-red-500 animate-pulse"></i>
+          <span>DEVICE SOCKET (UURT):</span>
+        </span>
+        <span id="uurt-connection-status" class="px-3 py-1 rounded-full text-xs font-mono font-bold bg-red-500/15 text-red-600 border border-red-500/40 shadow-sm transition-colors duration-300 animate-pulse" data-i18n="disconnected">
+          Disconnected
+        </span>
+      </div>
+
+      <!-- Right: Device IP & Protocol / Port -->
+      <div class="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
+        <div id="device-ip-box" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 shadow-inner transition-colors duration-300">
+          <i id="device-ip-icon" data-lucide="network" class="w-4 h-4 text-red-500 shrink-0"></i>
+          <span class="text-slate-400 font-sans text-xs" data-i18n="deviceIpLabel">Device IP:</span>
+          <b id="device-ip-val" class="font-mono text-red-500 font-bold text-xs sm:text-sm tracking-wide" data-i18n="disconnected">Disconnected</b>
+        </div>
+        <div id="device-port-box" class="hidden xs:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800/80 text-slate-300 border border-slate-700 font-mono text-xs">
+          <span class="text-slate-400" data-i18n="protocolLabel">Protocol:</span>
+          <b id="device-port-val" class="text-slate-200 font-bold">TCP :3000</b>
+        </div>
+        <a href="#socket-log-card" onclick="window.showSocketLog && window.showSocketLog()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-700/50 flex items-center gap-1.5 font-sans text-xs font-semibold transition cursor-pointer shadow-sm" title="View Socket logs">
+          <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+          <span data-i18n="viewLog">View Log</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- 1. TOP METRIC SUMMARY CARDS (Posture, CPS, Doserate, Neutron) -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+      <!-- Posture Metric Card -->
+      <div class="glass-panel rounded-2xl p-3 sm:p-3.5 border border-slate-800 flex items-center gap-2.5 sm:gap-3 shadow-md">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0">
+          <i data-lucide="user-check" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-[10px] uppercase font-semibold text-slate-400 truncate" data-i18n="currentPostureLabel">Current Posture</div>
+          <div id="current-posture-name" class="text-sm sm:text-base font-bold text-slate-400 truncate">--</div>
+          <div id="posture-confidence-pill" class="text-[10px] sm:text-[11px] text-red-400 font-mono font-semibold truncate"><span data-i18n="confidenceLabel">Confidence:</span> <span id="posture-confidence">--%</span></div>
+        </div>
+      </div>
+
+      <!-- CPS Card -->
+      <div class="glass-panel rounded-2xl p-3 sm:p-3.5 border border-slate-800 flex items-center gap-2.5 sm:gap-3 shadow-md">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+          <i data-lucide="zap" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-[10px] uppercase font-semibold text-slate-400 truncate">CPS</div>
+          <div id="card-cps-val" class="text-base sm:text-lg lg:text-xl font-bold font-mono text-amber-400 truncate">--</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="cpsSub">Pulse / sec (Pulse rate)</div>
+        </div>
+      </div>
+
+      <!-- Doserate Card -->
+      <div class="glass-panel rounded-2xl p-3 sm:p-3.5 border border-slate-800 flex items-center gap-2.5 sm:gap-3 shadow-md">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+          <i data-lucide="radiation" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-[10px] uppercase font-semibold text-slate-400 truncate">Doserate</div>
+          <div id="card-doserate-val" class="text-base sm:text-lg lg:text-xl font-bold font-mono text-emerald-400 truncate">--</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="doserateSub">Real-time dose rate</div>
+        </div>
+      </div>
+
+      <!-- Neutron Card -->
+      <div class="glass-panel rounded-2xl p-3 sm:p-3.5 border border-slate-800 flex items-center gap-2.5 sm:gap-3 shadow-md">
+        <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
+          <i data-lucide="atom" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-[10px] uppercase font-semibold text-slate-400 truncate">Neutron</div>
+          <div id="card-neutron-val" class="text-base sm:text-lg lg:text-xl font-bold font-mono text-indigo-400 truncate">--</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="neutronSub">Neutron flux rate</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. CENTRAL POSTURE ILLUSTRATION CARD (DEVICE RECOGNITION RESULT) -->
+    <div class="glass-panel rounded-2xl p-4 sm:p-5 relative overflow-hidden flex flex-col border border-slate-800 shadow-xl">
+      <!-- Card Header Info -->
+      <div class="flex flex-wrap items-center justify-between gap-2 z-10 mb-3 pb-2 border-b border-slate-800/80">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <i id="posture-header-icon" data-lucide="activity" class="w-4 h-4 text-red-500"></i>
+            <span data-i18n="postureResultTitle">DEVICE POSTURE RECOGNITION RESULT</span>
+          </span>
+          <span id="device-action-badge" class="px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-red-500/10 text-red-500 border border-red-500/30 flex items-center gap-1.5 shadow-sm transition-all duration-300">
+            <span id="device-action-dot" class="w-2 h-2 rounded-full bg-red-500 beacon-dot"></span>
+            <span><span data-i18n="deviceActionLabel">Device Action:</span> <b id="device-action-val" class="text-red-500 font-bold font-mono">--</b></span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Main Posture Illustration Frame (Fixed presentation, no click cycle) -->
+      <div id="avatar3d-container" class="w-full h-[320px] sm:h-[420px] md:h-[480px] rounded-xl relative overflow-hidden border border-slate-200 bg-white flex items-center justify-center transition-colors">
+        
+        <!-- Posture Illustration Image -->
+        <div class="w-full h-full flex items-center justify-center p-3 sm:p-4 relative overflow-hidden">
+          <img id="posture-illustration-img" src="assets/postures/standing.jpg?v=3.0" alt="Posture Illustration" class="max-h-full max-w-full object-contain rounded-xl transition-all duration-300 drop-shadow-md select-none">
+        </div>
+
+        <!-- Posture Standby / Disconnected Overlay -->
+        <div id="posture-standby-overlay" class="absolute inset-0 z-22 bg-slate-950/70 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3.5 text-center p-4 select-none transition-all duration-300">
+          <div id="standby-icon-box" class="w-16 h-16 rounded-2xl bg-slate-900/95 border border-red-500/50 flex items-center justify-center text-red-500 shadow-xl relative">
+            <div id="standby-ping-ring" class="w-14 h-14 rounded-full bg-red-500/20 animate-ping absolute"></div>
+            <i id="standby-radio-icon" data-lucide="radio" class="w-8 h-8 text-red-500 animate-pulse relative z-10"></i>
+          </div>
+          <div class="max-w-xs">
+            <div id="standby-status-pill" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-900/90 border border-red-500/40 text-red-400 text-xs font-semibold shadow-sm">
+              <span id="standby-status-dot" class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
+              <span id="standby-status-text" data-i18n="standbyTitle">Device Disconnected (Standby)</span>
+            </div>
+            <p id="standby-desc-text" class="text-[11px] sm:text-xs text-slate-400 mt-2 font-medium" data-i18n="standbyDesc">
+              Device connection lost. Connect device to Port 3000 or use the simulator below.
+            </p>
+          </div>
+        </div>
+
+        <!-- Posture Loading / Analyzing Overlay -->
+        <div id="posture-loading-overlay" class="hidden absolute inset-0 z-25 bg-slate-950/75 backdrop-blur-[3px] flex flex-col items-center justify-center gap-3 transition-all duration-300 select-none p-4">
+          <div class="relative flex items-center justify-center">
+            <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-cyan-500/20 animate-ping absolute"></div>
+            <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-4 border-amber-500/30 border-b-amber-400 animate-spin absolute" style="animation-direction: reverse; animation-duration: 1.2s;"></div>
+            <svg class="w-5 h-5 sm:w-6 sm:h-6 text-cyan-300 animate-spin absolute" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+          </div>
+
+          <div class="flex flex-col items-center text-center px-2 max-w-sm">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] sm:text-xs font-bold tracking-wide uppercase shadow-lg backdrop-blur-sm">
+              <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+              <span id="posture-loading-title" data-i18n="analyzingTitle">Analyzing posture...</span>
+            </div>
+            <p id="posture-loading-subtitle" class="text-[11px] sm:text-xs text-slate-300 mt-1.5 font-medium" data-i18n="analyzingDesc">
+              Device is analyzing posture or action is outside recognized protocol.
+            </p>
+            <div class="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg font-mono text-[11px] sm:text-xs bg-slate-900/90 text-cyan-300 border border-slate-700 shadow-inner">
+              <span class="text-slate-400" data-i18n="deviceActionLabel">Device Action:</span>
+              <b id="posture-loading-action-tag" class="text-amber-400 font-mono">--</b>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Left: Current Posture Status Badge -->
+        <div class="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-1.5 pointer-events-none">
+          <div id="current-posture-badge" class="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border text-xs sm:text-sm font-semibold bg-red-500/10 text-red-500 border-red-500/30 backdrop-blur-md shadow-md transition-all duration-300">
+            <span id="current-posture-dot" class="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-red-500 beacon-dot"></span>
+            <span id="current-posture-badge-label" data-i18n="disconnected">Disconnected</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- 3. DEMO SIMULATOR & CONTROL PANEL (DEFAULT: COLLAPSED / HIDDEN) -->
+    <div id="sim-presets-card" class="glass-panel rounded-2xl border border-slate-800 flex flex-col shadow-lg overflow-hidden transition-all duration-300">
+      <!-- Card Header (Toggle Bar) -->
+      <div id="sim-presets-toggle-bar" class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-800/30 transition">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
+            <i data-lucide="play-circle" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <span class="text-xs sm:text-sm font-bold text-slate-200 uppercase tracking-wider" data-i18n="simPresetsTitle">
+              Device Posture Simulator
+            </span>
+            <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5" data-i18n="simPresetsSubtitle">
+              Manual preset triggers & auto demo
+            </p>
+          </div>
+        </div>
+
+        <!-- Toggle Simulator View Button -->
+        <button id="btn-toggle-sim" type="button" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 flex items-center gap-2 transition cursor-pointer self-start sm:self-auto shrink-0 shadow-sm">
+          <i id="btn-toggle-sim-icon" data-lucide="chevron-down" class="w-4 h-4 transition-transform duration-300"></i>
+          <span id="btn-toggle-sim-label" data-i18n="showSimulator">Show Simulator</span>
+        </button>
+      </div>
+
+      <!-- Simulator Presets Body (Collapsed / Hidden by Default) -->
+      <div id="sim-presets-body" class="hidden p-4 sm:p-5 pt-0 border-t border-slate-800/80 flex flex-col gap-4">
+        <!-- Sub-header with Auto Demo Button -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3">
+          <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+            <i data-lucide="sliders" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span data-i18n="simPresetsTitle">Presets</span>
+          </span>
+
+          <!-- Auto-Demo Toggle Button -->
+          <button id="btn-auto-demo" type="button" onclick="window.toggleAutoDemo()" class="px-3 py-1.5 rounded-lg bg-cyan-600/15 hover:bg-cyan-600/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer self-start sm:self-auto">
+            <i data-lucide="play" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span id="btn-auto-demo-label" data-i18n="autoDemo">Auto Demo</span>
+          </button>
+        </div>
+
+        <!-- 8 Preset Buttons (Explicit onclick handlers) -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-2.5">
+          <!-- Standing -->
+          <button type="button" onclick="window.selectPreset('standing')" data-preset="standing" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="user" class="w-4 h-4 text-emerald-500"></i>
+            <span data-i18n="presetStanding" class="font-bold">Standing</span>
+            <span class="text-[9px] text-slate-400 font-mono">SA1 • 0°</span>
+          </button>
+
+          <!-- Waist Bent 45 -->
+          <button type="button" onclick="window.selectPreset('waist_bent_45')" data-preset="waist_bent_45" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="arrow-down-right" class="w-4 h-4 text-amber-500"></i>
+            <span data-i18n="presetBent45" class="font-bold">Waist Bent 45°</span>
+            <span class="text-[9px] text-slate-400 font-mono">SA3 • 45°</span>
+          </button>
+
+          <!-- Waist Bent 90 -->
+          <button type="button" onclick="window.selectPreset('waist_bent_90')" data-preset="waist_bent_90" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="corner-down-right" class="w-4 h-4 text-red-500"></i>
+            <span data-i18n="presetBent90" class="font-bold">Waist Bent 90°</span>
+            <span class="text-[9px] text-slate-400 font-mono">SA4 • 90°</span>
+          </button>
+
+          <!-- Full Squat -->
+          <button type="button" onclick="window.selectPreset('full_squat')" data-preset="full_squat" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="arrow-down-circle" class="w-4 h-4 text-cyan-500"></i>
+            <span data-i18n="presetSquat" class="font-bold">Full Squat</span>
+            <span class="text-[9px] text-slate-400 font-mono">SA5 • 20°</span>
+          </button>
+
+          <!-- Adjust / Moving -->
+          <button type="button" onclick="window.selectPreset('adjust')" data-preset="adjust" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="activity" class="w-4 h-4 text-indigo-400"></i>
+            <span data-i18n="presetAdjust" class="font-bold">Moving / Adjust</span>
+            <span class="text-[9px] text-indigo-300/80 font-mono">ADJUST</span>
+          </button>
+
+          <!-- Lean Left -->
+          <button type="button" onclick="window.selectPreset('lean_left')" data-preset="lean_left" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="arrow-up-left" class="w-4 h-4 text-purple-400"></i>
+            <span data-i18n="presetLeanLeft" class="font-bold">Lean Left</span>
+            <span class="text-[9px] text-purple-300/80 font-mono">LEAN_LEFT</span>
+          </button>
+
+          <!-- Lean Right -->
+          <button type="button" onclick="window.selectPreset('lean_right')" data-preset="lean_right" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="arrow-up-right" class="w-4 h-4 text-pink-400"></i>
+            <span data-i18n="presetLeanRight" class="font-bold">Lean Right</span>
+            <span class="text-[9px] text-pink-300/80 font-mono">LEAN_RIGHT</span>
+          </button>
+
+          <!-- Lean Back -->
+          <button type="button" onclick="window.selectPreset('lean_back')" data-preset="lean_back" class="preset-btn px-3 py-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-800/40 text-slate-300 transition flex flex-col items-center gap-1 shadow-sm">
+            <i data-lucide="rotate-ccw" class="w-4 h-4 text-rose-400"></i>
+            <span data-i18n="presetLeanBack" class="font-bold">Lean Back</span>
+            <span class="text-[9px] text-rose-300/80 font-mono">LEAN_BACK</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. REAL-TIME SOCKET TELEMETRY LOG VIEWER (DEFAULT: HIDDEN) -->
+    <div id="socket-log-card" class="glass-panel rounded-2xl border border-slate-800 flex flex-col shadow-lg overflow-hidden transition-all duration-300">
+      
+      <!-- Card Header (Always Visible - Toggle Bar) -->
+      <div id="socket-log-toggle-bar" class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-800/30 transition">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+            <i data-lucide="terminal" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs sm:text-sm font-bold text-slate-200 uppercase tracking-wider" data-i18n="socketLogsTitle">
+                REAL-TIME SOCKET TELEMETRY LOGS
+              </span>
+              <span id="socket-log-count" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                0 packets
+              </span>
+            </div>
+            <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5" data-i18n="socketLogsSubtitle">
+              Packets captured via Raw TCP Gateway (Port 3000) & WebSocket
+            </p>
+          </div>
+        </div>
+
+        <!-- Show / Hide Log Button -->
+        <button id="btn-toggle-show-log" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-cyan-600 hover:bg-cyan-500 text-white shadow-md shadow-cyan-600/20 flex items-center gap-2 transition cursor-pointer self-start sm:self-auto shrink-0">
+          <i id="btn-toggle-log-icon" data-lucide="eye" class="w-4 h-4"></i>
+          <span id="btn-toggle-log-label" data-i18n="showLogs">View Logs</span>
+        </button>
+      </div>
+
+      <!-- Collapsible Log Content (DEFAULT: HIDDEN) -->
+      <div id="socket-log-body" class="hidden p-4 sm:p-5 pt-0 border-t border-slate-800/80 flex flex-col gap-3">
+        
+        <!-- Log Controls Bar -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs">
+          <div class="flex items-center gap-3">
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+              <input type="checkbox" id="check-log-autoscroll" checked class="rounded border-slate-700 bg-slate-800 text-cyan-500 focus:ring-0">
+              <span data-i18n="logAutoScroll">Auto-scroll to latest</span>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-toggle-log-pause" type="button" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5 cursor-pointer font-medium">
+              <i data-lucide="pause" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span id="btn-toggle-log-pause-text" data-i18n="pause">Pause</span>
+            </button>
+            <button id="btn-copy-last-log" type="button" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5 cursor-pointer font-medium" title="Copy latest raw packet">
+              <i data-lucide="copy" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span id="btn-copy-log-label" data-i18n="copyRaw">Copy Raw</span>
+            </button>
+            <button id="btn-clear-socket-log" type="button" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5 cursor-pointer font-medium">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5 text-red-400"></i>
+              <span data-i18n="clearLogs">Clear Logs</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Log Terminal Display Box (High contrast font-mono) -->
+        <div id="socket-log-terminal" class="w-full h-72 sm:h-80 bg-slate-950 rounded-xl p-3 sm:p-4 font-mono text-sm text-slate-200 overflow-y-auto border border-slate-800/90 flex flex-col gap-1.5 select-text shadow-inner">
+          <div id="socket-log-empty" class="text-slate-400 italic py-12 text-center select-none flex flex-col items-center justify-center gap-3">
+            <i data-lucide="radio" class="w-8 h-8 text-cyan-500 animate-pulse"></i>
+            <span class="text-sm font-semibold text-slate-300" data-i18n="waitingPackets">Waiting for socket data packets from device...</span>
+            <span class="text-xs text-slate-400">TCP Port 3000 / WebSocket Gateway ws://localhost:3000/ws/imu</span>
+          </div>
+        </div>
+
+        <!-- Bottom Frame Structure Reference -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-400 font-mono">
+          <span class="truncate">Protocol: UURT,length:{"cps":"%d", "doserate":"%2f", "neutron":"%2f", "calib":[%f,%f,%f], "Action": %s}</span>
+          <span id="log-max-display" class="shrink-0 text-slate-400 font-medium" data-i18n="maxEntries">Max displayed: 100 entries</span>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ================= EMERGENCY FALL ALERT MODAL ================= -->
+  <div id="fall-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-panel rounded-3xl p-6 sm:p-8 max-w-md w-full border-2 border-red-500 glow-red text-center flex flex-col items-center gap-4">
+      <div class="w-20 h-20 rounded-full bg-red-500/20 border-2 border-red-500 flex items-center justify-center animate-bounce">
+        <i data-lucide="alert-octagon" class="w-10 h-10 text-red-500"></i>
+      </div>
+      <div>
+        <h2 class="text-xl sm:text-2xl font-black text-red-400 uppercase tracking-wide" data-i18n="fallTitle">EMERGENCY FALL DETECTED!</h2>
+        <p class="text-sm text-slate-300 mt-1" data-i18n="fallDesc">
+          System detected sudden high impact acceleration followed by zero movement.
+        </p>
+      </div>
+
+      <div class="bg-red-950/40 border border-red-500/30 rounded-2xl p-4 w-full">
+        <div class="text-xs text-red-300 font-mono" data-i18n="fallSosCountdown">Automatic SOS signal in:</div>
+        <div id="fall-countdown" class="text-4xl font-extrabold font-mono text-red-400 mt-1">10</div>
+        <div id="fall-modal-status" class="text-xs text-slate-400 mt-1" data-i18n="seconds">seconds...</div>
+      </div>
+
+      <div class="flex gap-3 w-full">
+        <button id="btn-dismiss-fall" class="flex-1 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold border border-slate-700 transition" data-i18n="fallDismiss">
+          I'm OK, Dismiss Alarm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Core Modular Application Scripts -->
+  <script src="js/constants.js?v=4.2"></script>
+  <script src="js/sound-fx.js?v=4.2"></script>
+  <script src="js/theme-manager.js?v=4.2"></script>
+  <script src="js/imu-engine.js?v=4.2"></script>
+  <script src="js/hardware-connector.js?v=4.2"></script>
+  <script src="js/posture-visualizer.js?v=4.2"></script>
+  <script src="js/app.js?v=4.2"></script>
+
+  <script>
+    // Initialize Lucide icons on page load
+    document.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+    });
+
+    // Live Auto-Reload via Server-Sent Events (Zero Dependency)
+    if (window.EventSource) {
+      const es = new EventSource('/livereload-sse');
+      es.onmessage = (event) => {
+        if (event.data === 'reload') {
+          console.log('⚡ [Auto-Reload] File change detected, reloading page...');
+          location.reload();
+        }
+      };
+      es.onerror = () => {
+        // Auto-reconnect
+      };
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,329 @@
+/* =====================================================================
+   IMU Human Posture Recognition Dashboard - Design System
+   Modern Professional Telemetry & Biomechanics Theme
+   ===================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+/* --- 1. CSS Custom Properties / Design Tokens (Default: Light Mode) --- */
+:root {
+  --bg-app: #f8fafc;
+  --bg-header: rgba(255, 255, 255, 0.9);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --bg-subtle: #f1f5f9;
+  --bg-input: #ffffff;
+  --border-card: #e2e8f0;
+  --border-subtle: #cbd5e1;
+
+  --text-main: #0f172a;
+  --text-body: #334155;
+  --text-muted: #64748b;
+  --text-dim: #94a3b8;
+
+  --accent-cyan: #0891b2;
+  --accent-emerald: #059669;
+  --accent-amber: #d97706;
+  --accent-red: #dc2626;
+  --accent-purple: #7c3aed;
+
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.06), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
+  --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
+
+  --range-track: #e2e8f0;
+  --scroll-track: #f1f5f9;
+  --scroll-thumb: #cbd5e1;
+}
+
+/* --- Dark Mode Design Tokens Override --- */
+html.dark {
+  --bg-app: #07090e;
+  --bg-header: rgba(11, 15, 25, 0.85);
+  --bg-card: rgba(15, 23, 42, 0.75);
+  --bg-subtle: rgba(15, 23, 42, 0.9);
+  --bg-input: #1e293b;
+  --border-card: rgba(56, 189, 248, 0.15);
+  --border-subtle: #334155;
+
+  --text-main: #f8fafc;
+  --text-body: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+
+  --accent-cyan: #00f3ff;
+  --accent-emerald: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-red: #ef4444;
+  --accent-purple: #8b5cf6;
+
+  --shadow-card: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  --range-track: #1e293b;
+  --scroll-track: #0b0f19;
+  --scroll-thumb: #334155;
+}
+
+/* --- 2. Base & Typography --- */
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-app);
+  background-image: 
+    radial-gradient(circle at 15% 20%, rgba(8, 145, 178, 0.05) 0%, transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(124, 58, 237, 0.05) 0%, transparent 40%);
+  color: var(--text-body);
+  overflow-x: hidden;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* --- 3. Glassmorphic Surfaces & Layout --- */
+.glass-panel {
+  background: var(--bg-card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-card);
+  box-shadow: var(--shadow-card);
+  transition: all 0.25s ease;
+}
+
+header {
+  background: var(--bg-header) !important;
+  border-bottom: 1px solid var(--border-card) !important;
+}
+
+/* --- 4. Inputs & Controls --- */
+input[type="range"] {
+  -webkit-appearance: none;
+  background: var(--range-track);
+  height: 6px;
+  border-radius: 3px;
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  cursor: pointer;
+  box-shadow: 0 0 6px var(--accent-cyan);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+select {
+  background-color: var(--bg-input);
+  border-color: var(--border-subtle);
+  color: var(--text-main);
+  outline: none;
+}
+
+/* --- 5. Custom Scrollbars --- */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* --- 6. Pulse Radar Beacon Animation --- */
+.beacon-dot {
+  position: relative;
+}
+
+.beacon-dot::after {
+  content: '';
+  position: absolute;
+  top: -2px; left: -2px; right: -2px; bottom: -2px;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0.7;
+  animation: beacon-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes beacon-ping {
+  75%, 100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+/* Emergency Fall Alert Pulse Glow */
+.glow-red {
+  animation: pulse-red 1.2s infinite alternate;
+}
+
+@keyframes pulse-red {
+  0% { box-shadow: 0 0 10px rgba(239, 68, 68, 0.4); border-color: rgba(239, 68, 68, 0.6); }
+  100% { box-shadow: 0 0 30px rgba(239, 68, 68, 0.9); border-color: rgba(239, 68, 68, 1); }
+}
+
+/* --- 7. Theme-Specific Overrides for Existing Tailwind Utilities --- */
+html.light .text-white {
+  color: var(--text-main) !important;
+}
+
+html.light .bg-slate-900\/80,
+html.light .bg-slate-900\/60,
+html.light .bg-slate-900 {
+  background-color: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+}
+
+html.light .bg-slate-800,
+html.light .bg-slate-800\/80,
+html.light .bg-slate-800\/40 {
+  background-color: #f1f5f9 !important;
+  color: #1e293b !important;
+  border-color: #cbd5e1 !important;
+}
+
+html.light .bg-slate-800:hover,
+html.light .bg-slate-800\/80:hover {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html.light .border-slate-800,
+html.light .border-slate-800\/90,
+html.light .border-slate-800\/80,
+html.light .border-slate-800\/70 {
+  border-color: #e2e8f0 !important;
+}
+
+html.light .border-slate-700,
+html.light .border-slate-700\/80,
+html.light .border-slate-700\/60 {
+  border-color: #cbd5e1 !important;
+}
+
+html.light .text-slate-200 { color: #1e293b !important; }
+html.light .text-slate-300 { color: #334155 !important; }
+html.light .text-slate-400 { color: #64748b !important; }
+html.light .text-slate-500 { color: #94a3b8 !important; }
+
+html.light #avatar3d-container {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
+html.dark #avatar3d-container {
+  background-color: #0b0f19 !important;
+  border-color: #1e293b !important;
+}
+
+html.dark #avatar3d-container .bg-white\/90,
+html.dark #avatar3d-container .bg-white\/95 {
+  background-color: rgba(15, 23, 42, 0.85) !important;
+  border-color: #1e293b !important;
+  color: #cbd5e1 !important;
+}
+
+html.dark #posture-desc-text {
+  color: #94a3b8 !important;
+}
+
+/* --- Preset Button Interactive & Active States --- */
+.preset-btn {
+  cursor: pointer !important;
+  user-select: none;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.preset-btn:hover {
+  transform: translateY(-2px);
+  border-color: rgba(6, 182, 212, 0.6) !important;
+}
+
+.preset-btn:active {
+  transform: translateY(0);
+}
+
+.preset-btn.active {
+  border-color: #06b6d4 !important;
+  background-color: rgba(6, 182, 212, 0.18) !important;
+  color: #0891b2 !important;
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.35), 0 4px 14px rgba(6, 182, 212, 0.2) !important;
+}
+
+html.dark .preset-btn.active {
+  border-color: #00f3ff !important;
+  background-color: rgba(0, 243, 255, 0.2) !important;
+  color: #00f3ff !important;
+  box-shadow: 0 0 15px rgba(0, 243, 255, 0.35) !important;
+}
+
+html.light #guide-modal,
+html.light #fall-modal {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+
+html.light #guide-modal .glass-panel,
+html.light #fall-modal .glass-panel {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.15) !important;
+}
+
+html.light #guide-modal pre {
+  background-color: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  color: #0d9488 !important;
+}
+
+html.light #guide-modal h3 {
+  color: #0f172a !important;
+}
+
+/* --- Real-Time Socket Terminal Styling --- */
+#socket-log-terminal {
+  background-color: #080c16 !important;
+  color: #e2e8f0 !important;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13.5px;
+  line-height: 1.6;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.4) rgba(15, 23, 42, 0.6);
+}
+
+#socket-log-terminal .border-slate-800\/80 {
+  border-color: rgba(30, 41, 59, 0.6) !important;
+}
+
+#socket-log-terminal::-webkit-scrollbar {
+  width: 6px;
+}
+
+#socket-log-terminal::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.6);
+  border-radius: 4px;
+}
+
+#socket-log-terminal::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+  border-radius: 4px;
+}
+
+#socket-log-terminal::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}
+
+
