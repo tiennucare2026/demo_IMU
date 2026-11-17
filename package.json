@@ -4,8 +4,9 @@
   "description": "Professional Web Dashboard for Real-time Human Posture & Activity Recognition via IMU Inertial Sensors (Standing, Walking, Sitting, Bending, Fall Detection)",
   "main": "server.js",
   "scripts": {
-    "start": "node --watch server.js",
-    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "dev": "node server.js",
+    "watch": "node --watch server.js",
     "check": "node -c server.js js/*.js"
   },
   "keywords": [

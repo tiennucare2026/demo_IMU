@@ -14,9 +14,10 @@
 const net = require('net');
 const WebSocket = require('ws');
 
-const TCP_PORT = 3000;
-const WS_PORT = 3000;
-const HOST = '127.0.0.1';
+const TCP_PORT = parseInt(process.env.TCP_PORT, 10) || 3000;
+const WS_PORT = parseInt(process.env.WS_PORT, 10) || 3000;
+const targetArg = process.argv.slice(2).find(arg => !arg.startsWith('--'));
+const HOST = process.env.HOST || targetArg || '127.0.0.1';
 
 const useWs = process.argv.includes('--mode') && process.argv[process.argv.indexOf('--mode') + 1] === 'ws';
 

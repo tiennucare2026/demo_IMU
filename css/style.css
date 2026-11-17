@@ -326,4 +326,89 @@ html.light #guide-modal h3 {
   background: rgba(100, 116, 139, 0.7);
 }
 
+/* --- Professional Device IP Selector Component --- */
+#device-ip-box {
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+#device-ip-box.connected {
+  background-color: rgba(8, 145, 178, 0.08) !important;
+  border: 1px solid rgba(8, 145, 178, 0.35) !important;
+  box-shadow: 0 1px 3px rgba(8, 145, 178, 0.1);
+}
+
+#device-ip-box.connected:hover {
+  border-color: rgba(8, 145, 178, 0.6) !important;
+  background-color: rgba(8, 145, 178, 0.12) !important;
+}
+
+#device-ip-box.connected #device-ip-icon {
+  color: #0891b2 !important;
+}
+
+#device-ip-box.connected #device-ip-select {
+  color: #0891b2 !important;
+}
+
+#device-ip-box.connected #device-ip-chevron {
+  color: #0891b2 !important;
+}
+
+#device-ip-box.connected #device-count-badge {
+  background-color: rgba(16, 185, 129, 0.15) !important;
+  color: #047857 !important;
+  border: 1px solid rgba(16, 185, 129, 0.35) !important;
+}
+
+#device-ip-box.reconnecting {
+  background-color: rgba(245, 158, 11, 0.08) !important;
+  border: 1px solid rgba(245, 158, 11, 0.35) !important;
+  box-shadow: 0 1px 3px rgba(245, 158, 11, 0.1);
+}
+
+#device-ip-box.reconnecting #device-ip-icon,
+#device-ip-box.reconnecting #device-ip-select,
+#device-ip-box.reconnecting #device-ip-chevron {
+  color: #d97706 !important;
+}
+
+#device-ip-box.reconnecting #device-count-badge {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+  color: #b45309 !important;
+  border: 1px solid rgba(245, 158, 11, 0.3) !important;
+}
+
+#device-ip-box.disconnected {
+  background-color: rgba(239, 68, 68, 0.06) !important;
+  border: 1px solid rgba(239, 68, 68, 0.3) !important;
+  box-shadow: 0 1px 3px rgba(239, 68, 68, 0.08);
+}
+
+#device-ip-box.disconnected #device-ip-icon {
+  color: #dc2626 !important;
+}
+
+#device-ip-box.disconnected #device-ip-select {
+  color: #dc2626 !important;
+}
+
+#device-ip-box.disconnected #device-ip-chevron {
+  color: #ef4444 !important;
+}
+
+#device-ip-box.disconnected #device-count-badge {
+  background-color: rgba(239, 68, 68, 0.12) !important;
+  color: #b91c1c !important;
+  border: 1px solid rgba(239, 68, 68, 0.25) !important;
+}
+
+#device-ip-select option {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+}
+
 

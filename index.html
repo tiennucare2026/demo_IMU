@@ -34,20 +34,24 @@
   <!-- Lucide Icons CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
-<body class="min-h-screen flex flex-col text-slate-100 light-theme">
+<body class="min-h-screen flex flex-col text-slate-100 light-theme overflow-x-hidden">
 
   <!-- ================= TOP HEADER ================= -->
-  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40 px-4 lg:px-8 py-3">
-    <div class="max-w-5xl mx-auto flex items-center justify-between">
+  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-40 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
+    <div class="max-w-5xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
       <!-- Logo & Titles -->
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-          <i data-lucide="activity" class="w-6 h-6 text-white"></i>
-        </div>
-        <div>
-          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
-            <span data-i18n="appTitle">IMU POSTURE RECOGNITION SYSTEM</span>
-            <span class="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">v1.0 Live</span>
+      <div class="flex items-center gap-2 sm:gap-3.5 min-w-0">
+        <a href="/" class="flex items-center shrink-0">
+          <img id="app-header-logo" 
+               src="https://gonucare.com/wp-content/uploads/2025/05/logo_c.png" 
+               onerror="this.onerror=null; this.src='assets/logo.png';" 
+               alt="NuCare Logo" 
+               class="h-8 sm:h-12 md:h-14 w-auto object-contain shrink-0">
+        </a>
+        <div class="h-8 sm:h-10 w-px bg-slate-300 dark:bg-slate-700/60 hidden sm:block shrink-0"></div>
+        <div class="min-w-0">
+          <h1 class="text-xs sm:text-base md:text-lg font-bold tracking-tight text-white flex items-center leading-tight">
+            <span data-i18n="appTitle" class="line-clamp-2 sm:line-clamp-none">IMU POSTURE RECOGNITION SYSTEM</span>
           </h1>
           <p class="text-xs text-slate-400 hidden sm:block" data-i18n="appSubtitle">
             Real-time IMU wearable sensor posture recognition demo result
@@ -56,15 +60,16 @@
       </div>
 
       <!-- Header Controls -->
-      <div class="flex items-center gap-2 sm:gap-3">
-        <!-- Device Live / Disconnect Indicator -->
-        <div id="connection-source-container" class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs transition-all duration-300">
-          <span id="connection-source-dot" class="w-2 h-2 rounded-full bg-red-500 beacon-dot"></span>
-          <span id="connection-source-badge" class="font-mono text-red-500 font-bold" data-i18n="disconnected">Disconnected</span>
+      <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <!-- Socket Server IP Indicator -->
+        <div id="connection-source-container" class="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-xs transition-all duration-300 shadow-xs">
+          <span id="connection-source-dot" class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 beacon-dot shrink-0"></span>
+          <span class="text-slate-500 font-sans font-semibold text-[10px] sm:text-[11px] shrink-0 hidden md:inline" data-i18n="socketIpLabel">Socket IP:</span>
+          <b id="connection-source-badge" class="font-mono text-cyan-700 dark:text-cyan-300 font-bold text-[11px] sm:text-xs">127.0.0.1:3000</b>
         </div>
 
         <!-- Language Switcher (EN <-> KO) -->
-        <button id="btn-toggle-lang" class="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-800 border border-slate-700 hover:border-cyan-500/50 text-cyan-300 transition cursor-pointer shadow-sm">
+        <button id="btn-toggle-lang" class="px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-bold rounded-lg bg-slate-800 border border-slate-700 hover:border-cyan-500/50 text-cyan-300 transition cursor-pointer shadow-sm shrink-0">
           KO
         </button>
       </div>
@@ -83,31 +88,36 @@
   <main class="flex-1 max-w-5xl w-full mx-auto p-3 sm:p-6 flex flex-col gap-3.5 sm:gap-5">
 
     <!-- UURT DEVICE REALTIME TELEMETRY BAR (REMOTE DEVICE IP & PROTOCOL) -->
-    <div id="uurt-telemetry-bar" class="glass-panel rounded-2xl p-3 sm:px-4 border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs shadow-md">
-      <!-- Left: Socket Indicator & Connection Status -->
-      <div class="flex items-center gap-2.5">
+    <div id="uurt-telemetry-bar" class="glass-panel rounded-2xl p-2.5 sm:p-3 sm:px-4 border border-slate-800 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 text-xs shadow-md">
+      <!-- Left: Socket Indicator -->
+      <div class="flex items-center gap-2 sm:gap-2.5">
         <span id="uurt-socket-dot" class="w-2.5 h-2.5 rounded-full bg-red-500 beacon-dot shrink-0"></span>
-        <span class="font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5 shrink-0">
-          <i id="uurt-radio-icon" data-lucide="radio" class="w-4 h-4 text-red-500 animate-pulse"></i>
-          <span>DEVICE SOCKET (UURT):</span>
-        </span>
-        <span id="uurt-connection-status" class="px-3 py-1 rounded-full text-xs font-mono font-bold bg-red-500/15 text-red-600 border border-red-500/40 shadow-sm transition-colors duration-300 animate-pulse" data-i18n="disconnected">
-          Disconnected
+        <span class="font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5 shrink-0 text-[11px] sm:text-xs">
+          <i id="uurt-radio-icon" data-lucide="radio" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-500 animate-pulse"></i>
+          <span>DEVICE SOCKET (UURT)</span>
         </span>
       </div>
 
       <!-- Right: Device IP & Protocol / Port -->
-      <div class="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
-        <div id="device-ip-box" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 shadow-inner transition-colors duration-300">
-          <i id="device-ip-icon" data-lucide="network" class="w-4 h-4 text-red-500 shrink-0"></i>
-          <span class="text-slate-400 font-sans text-xs" data-i18n="deviceIpLabel">Device IP:</span>
-          <b id="device-ip-val" class="font-mono text-red-500 font-bold text-xs sm:text-sm tracking-wide" data-i18n="disconnected">Disconnected</b>
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div id="device-ip-box" class="disconnected flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl shadow-xs transition-all duration-300">
+          <div class="flex items-center gap-1.5 shrink-0">
+            <i id="device-ip-icon" data-lucide="network" class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-colors"></i>
+            <span class="text-slate-500 font-sans text-xs font-semibold shrink-0 select-none" data-i18n="deviceIpLabel">Device IP:</span>
+          </div>
+          <div class="relative flex items-center">
+            <select id="device-ip-select" class="appearance-none font-mono text-xs sm:text-sm font-bold bg-transparent pl-1 pr-6 py-0.5 focus:outline-none cursor-pointer transition">
+              <option value="" disabled selected data-i18n="noDevices">No Devices</option>
+            </select>
+            <i data-lucide="chevron-down" id="device-ip-chevron" class="w-3.5 h-3.5 absolute right-0 pointer-events-none transition-colors"></i>
+          </div>
+          <span id="device-count-badge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0">0 dev</span>
         </div>
-        <div id="device-port-box" class="hidden xs:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800/80 text-slate-300 border border-slate-700 font-mono text-xs">
+        <div id="device-port-box" class="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-800/80 text-slate-300 border border-slate-700 font-mono text-xs">
           <span class="text-slate-400" data-i18n="protocolLabel">Protocol:</span>
           <b id="device-port-val" class="text-slate-200 font-bold">TCP :3000</b>
         </div>
-        <a href="#socket-log-card" onclick="window.showSocketLog && window.showSocketLog()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-700/50 flex items-center gap-1.5 font-sans text-xs font-semibold transition cursor-pointer shadow-sm" title="View Socket logs">
+        <a href="#socket-log-card" onclick="window.showSocketLog && window.showSocketLog()" class="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-700/50 flex items-center gap-1.5 font-sans text-xs font-semibold transition cursor-pointer shadow-sm" title="View Socket logs">
           <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
           <span data-i18n="viewLog">View Log</span>
         </a>
@@ -148,7 +158,7 @@
         <div class="min-w-0 flex-1">
           <div class="text-[10px] uppercase font-semibold text-slate-400 truncate">Doserate</div>
           <div id="card-doserate-val" class="text-base sm:text-lg lg:text-xl font-bold font-mono text-emerald-400 truncate">--</div>
-          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="doserateSub">Real-time dose rate</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="doserateSub">Real-time dose rate (μSv/h)</div>
         </div>
       </div>
 
@@ -160,7 +170,7 @@
         <div class="min-w-0 flex-1">
           <div class="text-[10px] uppercase font-semibold text-slate-400 truncate">Neutron</div>
           <div id="card-neutron-val" class="text-base sm:text-lg lg:text-xl font-bold font-mono text-indigo-400 truncate">--</div>
-          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="neutronSub">Neutron flux rate</div>
+          <div class="text-[10px] sm:text-[11px] text-slate-400 truncate" data-i18n="neutronSub">Neutron flux rate (cps)</div>
         </div>
       </div>
     </div>
@@ -169,13 +179,13 @@
     <div class="glass-panel rounded-2xl p-4 sm:p-5 relative overflow-hidden flex flex-col border border-slate-800 shadow-xl">
       <!-- Card Header Info -->
       <div class="flex flex-wrap items-center justify-between gap-2 z-10 mb-3 pb-2 border-b border-slate-800/80">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-            <i id="posture-header-icon" data-lucide="activity" class="w-4 h-4 text-red-500"></i>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <i id="posture-header-icon" data-lucide="activity" class="w-3.5 h-3.5 sm:w-4 sm:h-4 text-red-500"></i>
             <span data-i18n="postureResultTitle">DEVICE POSTURE RECOGNITION RESULT</span>
           </span>
-          <span id="device-action-badge" class="px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-red-500/10 text-red-500 border border-red-500/30 flex items-center gap-1.5 shadow-sm transition-all duration-300">
-            <span id="device-action-dot" class="w-2 h-2 rounded-full bg-red-500 beacon-dot"></span>
+          <span id="device-action-badge" class="px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-red-500/10 text-red-500 border border-red-500/30 flex items-center gap-1.5 sm:gap-2 shadow-sm transition-all duration-300">
+            <span id="device-action-dot" class="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-red-500 beacon-dot"></span>
             <span><span data-i18n="deviceActionLabel">Device Action:</span> <b id="device-action-val" class="text-red-500 font-bold font-mono">--</b></span>
           </span>
         </div>
@@ -233,13 +243,6 @@
           </div>
         </div>
 
-        <!-- Top Left: Current Posture Status Badge -->
-        <div class="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-1.5 pointer-events-none">
-          <div id="current-posture-badge" class="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border text-xs sm:text-sm font-semibold bg-red-500/10 text-red-500 border-red-500/30 backdrop-blur-md shadow-md transition-all duration-300">
-            <span id="current-posture-dot" class="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-red-500 beacon-dot"></span>
-            <span id="current-posture-badge-label" data-i18n="disconnected">Disconnected</span>
-          </div>
-        </div>
 
       </div>
     </div>

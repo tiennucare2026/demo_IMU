@@ -105,13 +105,13 @@ function parseDevicePacket(rawData, clientMeta = {}) {
     const actionMatch = str.match(/"?Action"?\s*:\s*"?([^",}]+)"?/i);
     if (actionMatch) parsed.Action = actionMatch[1].trim();
 
-    const cpsMatch = str.match(/"?cps"?\s*:\s*"?([^",}]+)"?/i);
+    const cpsMatch = str.match(/"?(?:cps|count_?rate)"?\s*:\s*"?([^",}]+)"?/i);
     if (cpsMatch) parsed.cps = cpsMatch[1].trim();
 
-    const doseMatch = str.match(/"?doserate"?\s*:\s*"?([^",}]+)"?/i);
+    const doseMatch = str.match(/"?(?:doserate|dose_?rate|dose|dr)"?\s*:\s*"?([^",}]+)"?/i);
     if (doseMatch) parsed.doserate = doseMatch[1].trim();
 
-    const neutronMatch = str.match(/"?neutron"?\s*:\s*"?([^",}]+)"?/i);
+    const neutronMatch = str.match(/"?(?:neutron[a-z_]*|nr)"?\s*:\s*"?([^",}]+)"?/i);
     if (neutronMatch) parsed.neutron = neutronMatch[1].trim();
 
     const tsMatch = str.match(/"?timestamp"?\s*:\s*(\d+)/i);
@@ -123,14 +123,15 @@ function parseDevicePacket(rawData, clientMeta = {}) {
     return {
       type: 'device_telemetry',
       source: 'uurt_socket',
-      cps: '0',
-      doserate: '0.00',
-      neutron: '0.00',
-      calib: [0, 9.81, 0],
+      cps: null,
+      doserate: null,
+      neutron: null,
+      calib: null,
       spc: '',
       timestamp: Date.now(),
       action: 'RAW_FRAME',
-      posture: 'standing',
+      hasAction: false,
+      posture: null,
       pitch: 1.0,
       roll: 0.0,
       raw: originalRaw
@@ -168,9 +169,9 @@ function parseDevicePacket(rawData, clientMeta = {}) {
   let targetPitch = 0.0;
   let targetRoll = 0.0;
 
-  // Parse calibration / IMU 3-axis array if provided
-  let calib = [0, 9.81, 0];
-  if (Array.isArray(parsed.calib)) {
+  // Parse calibration / IMU 3-axis array only if explicitly provided in this frame
+  let calib = null;
+  if (Array.isArray(parsed.calib) && parsed.calib.length >= 3) {
     calib = parsed.calib.map(n => parseFloat(n) || 0);
   }
 
@@ -236,20 +237,38 @@ function parseDevicePacket(rawData, clientMeta = {}) {
     rawClean = rawClean.replace(/"spc"\s*:\s*"[^"]{60,}"/i, '"spc":"[SPECTRUM_1024_CHANNELS]"');
   }
 
+  // Case-insensitive metric extraction helper
+  function extractMetric(obj, ...patterns) {
+    if (!obj || typeof obj !== 'object') return null;
+    const keys = Object.keys(obj);
+    for (const pat of patterns) {
+      const found = keys.find(k => pat.test(k));
+      if (found && obj[found] != null && obj[found] !== '') {
+        return obj[found];
+      }
+    }
+    return null;
+  }
+
+  const rawCps = extractMetric(parsed, /^cps$/i, /^count_?rate$/i);
+  const rawDose = extractMetric(parsed, /^doserate$/i, /^dose_?rate$/i, /^dose$/i, /^dr$/i);
+  const rawNeutron = extractMetric(parsed, /^neutron/i, /^nr$/i);
+
   return {
     type: 'device_telemetry',
     source: 'uurt_socket',
     deviceIp: clientMeta.ip || null,
     devicePort: clientMeta.port || null,
     deviceProtocol: clientMeta.protocol || 'TCP',
-    cps: parsed.cps != null ? String(parsed.cps) : '0',
-    doserate: parsed.doserate != null ? String(parsed.doserate) : '0.00',
-    neutron: parsed.neutron != null ? String(parsed.neutron) : '0.00',
+    cps: rawCps != null ? String(rawCps).trim() : null,
+    doserate: rawDose != null ? String(rawDose).trim() : null,
+    neutron: rawNeutron != null ? String(rawNeutron).trim() : null,
     calib: calib,
     spc: typeof parsed.spc === 'string' && parsed.spc.length > 200 ? parsed.spc.substring(0, 100) + '...' : (parsed.spc || ''),
     timestamp: parsed.timestamp || Date.now(),
-    action: rawAction || (isRecognized ? postureKey : 'UNKNOWN'),
-    posture: postureKey, // 'standing' | 'waist_bent_45' | 'waist_bent_90' | 'full_squat' | 'adjust' | 'lean_back_left' | 'lean_back_right' | 'lean_back' | 'unknown'
+    hasAction: Boolean(rawAction),
+    action: rawAction || null,
+    posture: rawAction ? postureKey : null, // 'standing' | 'waist_bent_45' | 'waist_bent_90' | 'full_squat' | 'adjust' | 'lean_left' | 'lean_right' | 'lean_back' | 'unknown' | null
     isRecognized: isRecognized,
     pitch: targetPitch,
     roll: targetRoll,
@@ -293,6 +312,33 @@ try {
 
 // ================= CENTRAL TELEMETRY BROADCAST ================= //
 const wsClients = new Set();
+const activeTcpSockets = new Map(); // socket -> clientIp
+
+function getConnectedDeviceIps() {
+  const ips = [];
+  for (const ip of activeTcpSockets.values()) {
+    if (ip && !ips.includes(ip)) {
+      ips.push(ip);
+    }
+  }
+  return ips;
+}
+
+function broadcastDeviceList() {
+  const devices = getConnectedDeviceIps();
+  console.log(`📋 [Connected Devices Pool]: [${devices.join(', ')}] (Total: ${devices.length})`);
+  const json = JSON.stringify({
+    type: 'device_list',
+    devices: devices,
+    count: devices.length,
+    timestamp: Date.now()
+  });
+  for (const client of wsClients) {
+    if (client.readyState === WebSocket.OPEN) {
+      try { client.send(json); } catch (e) {}
+    }
+  }
+}
 
 function broadcastTelemetry(packet) {
   const json = JSON.stringify(packet);
@@ -307,10 +353,15 @@ function broadcastTelemetry(packet) {
       }
     }
   }
+  const cpsLog = packet.cps != null ? packet.cps : '--';
+  const doseLog = packet.doserate != null ? packet.doserate : '--';
+  const neutronLog = packet.neutron != null ? packet.neutron : '--';
   if (packet.isRecognized) {
-    console.log(`📡 [Socket 3000 Broadcast] Action HỢP LỆ: "${packet.action}" (${packet.posture}) | CPS: ${packet.cps} | Dose: ${packet.doserate} (Tới ${recipientCount} client web)`);
+    console.log(`📡 [Socket 3000 Broadcast] Action HỢP LỆ: "${packet.action}" (${packet.posture}) | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
+  } else if (packet.hasAction) {
+    console.log(`📡 [Socket 3000 Broadcast] ⏳ Action CHƯA XÁC ĐỊNH: "${packet.action}" -> Hiện icon loading trên ảnh | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
   } else {
-    console.log(`📡 [Socket 3000 Broadcast] ⏳ Action CHƯA XÁC ĐỊNH: "${packet.action}" -> Hiện icon loading trên ảnh | CPS: ${packet.cps} | Dose: ${packet.doserate} (Tới ${recipientCount} client web)`);
+    console.log(`📡 [Socket 3000 Broadcast] Telemetry Radiation Only | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
   }
   if (recipientCount === 0) {
     console.warn(`⚠️ [CẢNH BÁO]: Chưa có client web nào đang kết nối (recipientCount = 0)! Hãy mở hoặc bấm F5 tải lại trang http://localhost:3000 hoặc http://localhost:3001 trên trình duyệt.`);
@@ -346,6 +397,18 @@ function handleHttpRequest(req, res) {
     res.write('retry: 1500\n\n');
     liveReloadClients.add(res);
     req.on('close', () => liveReloadClients.delete(res));
+    return;
+  }
+
+  // REST API: GET /api/devices (List currently connected device IPs)
+  if (req.url === '/api/devices' && (req.method === 'GET' || req.method === 'HEAD')) {
+    const devices = getConnectedDeviceIps();
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(JSON.stringify({ devices: devices, count: devices.length, time: Date.now() }));
     return;
   }
 
@@ -415,10 +478,24 @@ function attachWebSocketServer(httpServer) {
     wsClients.add(ws);
     const clientIp = req.socket.remoteAddress;
 
+    const localIps = getLocalIpAddresses();
+    const primaryIp = localIps[0] || '127.0.0.1';
     ws.send(JSON.stringify({
       type: 'server_info',
       message: 'Connected to UURT IMU Telemetry Gateway on Port 3000',
+      socketIp: primaryIp,
+      socketPort: 3000,
+      socketAddress: `${primaryIp}:3000`,
       time: Date.now()
+    }));
+
+    // Send currently connected devices pool to freshly connected web client
+    const currentDevices = getConnectedDeviceIps();
+    ws.send(JSON.stringify({
+      type: 'device_list',
+      devices: currentDevices,
+      count: currentDevices.length,
+      timestamp: Date.now()
     }));
 
     ws.on('message', (message) => {
@@ -475,7 +552,10 @@ const socketGateway3000 = net.createServer((socket) => {
     }
 
     // Otherwise, this is a raw TCP device stream (e.g. ESP32 client.print("UURT,..."))
-    console.log(`⚡ [TCP Device kết nối trực tiếp Cổng 3000]: ${clientAddr}`);
+    const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
+    console.log(`⚡ [TCP Device kết nối trực tiếp Cổng 3000]: ${clientAddr} (IP: ${clientIp})`);
+    activeTcpSockets.set(socket, clientIp);
+    broadcastDeviceList();
     
     let buffer = '';
 
@@ -566,6 +646,8 @@ const socketGateway3000 = net.createServer((socket) => {
     socket.on('close', () => {
       console.log(`⚡ [TCP Device ngắt kết nối Cổng 3000]: ${clientAddr}`);
       const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
+      activeTcpSockets.delete(socket);
+      broadcastDeviceList();
       broadcastTelemetry({
         type: 'device_disconnect',
         source: 'uurt_socket',
@@ -577,6 +659,8 @@ const socketGateway3000 = net.createServer((socket) => {
     socket.on('error', (err) => {
       console.warn(`TCP socket error (${clientAddr}):`, err.message);
       const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
+      activeTcpSockets.delete(socket);
+      broadcastDeviceList();
       broadcastTelemetry({
         type: 'device_disconnect',
         source: 'uurt_socket',

@@ -115,7 +115,11 @@ class HardwareConnector {
 
     try {
       const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (obj.type === 'server_info' || obj.type === 'pong') return;
+      if (obj.type === 'pong') return;
+      if (obj.type === 'server_info') {
+        if (this.onDataReceived) this.onDataReceived(obj);
+        return;
+      }
       packet = obj;
     } catch (e) {
       packet = this.parseRawUURTPacket(raw);
@@ -156,13 +160,30 @@ class HardwareConnector {
       parsed = {};
       const actionMatch = str.match(/"?Action"?\s*:\s*"?([^",}]+)"?/i);
       if (actionMatch) parsed.Action = actionMatch[1].trim();
-      const cpsMatch = str.match(/"?cps"?\s*:\s*"?([^",}]+)"?/i);
+      const cpsMatch = str.match(/"?(?:cps|count_?rate)"?\s*:\s*"?([^",}]+)"?/i);
       if (cpsMatch) parsed.cps = cpsMatch[1].trim();
-      const doseMatch = str.match(/"?doserate"?\s*:\s*"?([^",}]+)"?/i);
+      const doseMatch = str.match(/"?(?:doserate|dose_?rate|dose|dr)"?\s*:\s*"?([^",}]+)"?/i);
       if (doseMatch) parsed.doserate = doseMatch[1].trim();
-      const neutronMatch = str.match(/"?neutron"?\s*:\s*"?([^",}]+)"?/i);
+      const neutronMatch = str.match(/"?(?:neutron[a-z_]*|nr)"?\s*:\s*"?([^",}]+)"?/i);
       if (neutronMatch) parsed.neutron = neutronMatch[1].trim();
     }
+
+    // Helper for case-insensitive metric extraction
+    function extractMetric(obj, ...patterns) {
+      if (!obj || typeof obj !== 'object') return null;
+      const keys = Object.keys(obj);
+      for (const pat of patterns) {
+        const found = keys.find(k => pat.test(k));
+        if (found && obj[found] != null && obj[found] !== '') {
+          return obj[found];
+        }
+      }
+      return null;
+    }
+
+    const rawCps = extractMetric(parsed, /^cps$/i, /^count_?rate$/i);
+    const rawDose = extractMetric(parsed, /^doserate$/i, /^dose_?rate$/i, /^dose$/i, /^dr$/i);
+    const rawNeutron = extractMetric(parsed, /^neutron/i, /^nr$/i);
 
     let rawAction = '';
     const actKey = Object.keys(parsed).find(k => /^action$/i.test(k));
@@ -202,14 +223,15 @@ class HardwareConnector {
     return {
       type: 'device_telemetry',
       source: 'uurt_socket',
-      cps: parsed.cps != null ? String(parsed.cps) : '0',
-      doserate: parsed.doserate != null ? String(parsed.doserate) : '0.00',
-      neutron: parsed.neutron != null ? String(parsed.neutron) : '0.00',
-      calib: Array.isArray(parsed.calib) ? parsed.calib : [0, 9.81, 0],
+      cps: rawCps != null ? String(rawCps).trim() : null,
+      doserate: rawDose != null ? String(rawDose).trim() : null,
+      neutron: rawNeutron != null ? String(rawNeutron).trim() : null,
+      calib: Array.isArray(parsed.calib) && parsed.calib.length >= 3 ? parsed.calib : null,
       spc: parsed.spc || '',
       timestamp: parsed.timestamp || Date.now(),
-      action: rawAction || postureKey,
-      posture: postureKey,
+      hasAction: Boolean(rawAction),
+      action: rawAction || null,
+      posture: rawAction ? postureKey : null,
       pitch: targetPitch,
       roll: targetRoll,
       raw: str

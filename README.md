@@ -1,114 +1,97 @@
-# 🛰️ IMU Human Posture & Activity Recognition System
+# 🛰️ IMU Real-time Human Posture Recognition & UURT Telemetry System
 
-> **Hệ thống giám sát và nhận diện tư thế con người theo thời gian thực qua cảm biến quán tính IMU (Inertial Measurement Unit).**  
-> Tích hợp thuật toán xử lý tín hiệu thông minh, hình ảnh minh họa cơ sinh học chuẩn y tế, đồ thị viễn trắc (telemetry), cảnh báo té ngã khẩn cấp và kết nối đa nền tảng phần cứng.
-
----
-
-## 🌟 Tính Năng Nổi Bật
-
-1. **Minh Họa Tư Thế Y Sinh Trực Quan (Posture Visualizer)**:
-   - Bộ hình ảnh minh họa cơ sinh học chuẩn y tế thể hiện rõ trục cột sống, độ cong thắt lưng và góc gập khớp:
-     - 🧍 **Đứng thẳng (Standing)**: Cột sống thẳng tự nhiên, trọng tâm phân bố đều hai chân.
-     - 🚶 **Đi bộ (Walking)**: Chu kỳ sải bước nhịp nhàng, đánh tay đối xứng.
-     - 🪑 **Ngồi (Sitting)**: Đùi và gối vuông góc $90^\circ$, lưng tựa chuẩn công thái học.
-     - 🙇 **Cúi người (Bending/Stooping)**: Cột sống uốn gập về phía trước $>35^\circ$ kèm cảnh báo đĩa đệm.
-     - ⚠️ **Té ngã (Fall)**: Toàn thân ngã tiếp sàn kèm chuông báo động cứu hộ SOS và đếm ngược 10s.
-   - **Mô hình 3D Khối Cảm Biến IMU (PIP)**: Xoay 360° theo các trục X-Y-Z thực tế theo Pitch, Roll, Yaw.
-
-2. **Thuật Toán Xử Lý Tín Hiệu & Phân Loại Tư Thế (IMU Engine)**:
-   - Bộ lọc làm mượt tín hiệu thông thấp EMA (Exponential Moving Average, $\alpha = 0.25$).
-   - Tách thành phần trọng lực ($g$) và gia tốc động lực học ($SMA / Dynamic Acceleration$).
-   - Thuật toán đếm bước chân (Step Counter) tự động tính toán năng lượng tiêu hao (Kcal).
-   - Máy trạng thái phát hiện té ngã (Fall Detection FSM) dựa trên ngưỡng va chạm xung động ($>2.5g$) kết hợp tư thế nằm bất động.
-   - Cảnh báo công thái học: Nhắc nhở khi cúi lưng quá lâu (>15s) hoặc ngồi bất động quá thời gian khuyến nghị (>45s).
-
-3. **Giao Diện Hiện Đại & Thiết Kế Thích Ứng (Light / Dark Theme)**:
-   - **Mặc định nền trắng hiện đại** thanh lịch, phong cách phòng thí nghiệm y sinh (Lab Studio).
-   - Hỗ trợ chuyển đổi nhanh sang chế độ **Nền Tối Cyberpunk (Dark Mode)** chỉ với 1 click.
-   - Toàn bộ thẻ, thanh trượt, biểu đồ và văn bản tự động chuyển màu tương phản cao.
-
-4. **Hỗ Trợ Đa Dạng Nguồn Dữ Liệu**:
-   - 🎮 **Bộ Giả Lập Tích Hợp (Biomechanics Simulator)**: 5 chế độ mẫu có sẵn + các thanh trượt Pitch, Roll, Yaw, Ax, Ay, Az thủ công kèm tạo nhiễu ngẫu nhiên.
-   - 📱 **Điện Thoại Di Động Làm Thiết Bị Đeo (DeviceMotion / DeviceOrientation)**: Tận dụng trực tiếp cảm biến con quay hồi chuyển trên smartphone qua WiFi nội bộ.
-   - 🔌 **Cáp USB COM (Web Serial API)**: Cắm trực tiếp Arduino, ESP32, STM32 hoặc MPU6050 / BNO055 qua cổng COM trên Chrome/Edge.
-   - 📡 **Web Bluetooth (BLE)**: Kết nối không dây với module Bluetooth UART.
-
-5. **Đồ Thị & Chỉ Số Real-time Telemetry (Chart.js)**:
-   - Biểu đồ gia tốc 3 trục $A_x, A_y, A_z$ và tổng vector $|A|$.
-   - Biểu đồ góc nghiêng cơ thể (Pitch / Roll).
-   - Biểu đồ tròn (Doughnut Chart) thống kê thời gian phân bổ từng tư thế.
-   - Xuất dữ liệu cảm biến ra file CSV (`imu_posture_log.csv`).
+> **Hệ thống giám sát viễn trắc và nhận diện tư thế người làm việc theo thời gian thực dựa trên cảm biến quán tính IMU.**  
+> Tích hợp máy chủ đa giao thức (Port 3000 Raw TCP / WebSocket / HTTP REST), Web Dashboard trực quan (Port 3001), quản lý đa thiết bị, cơ chế chống ngắt kết nối ảo và hỗ trợ song ngữ EN/KO.
 
 ---
 
-## 📁 Cấu Trúc Mã Nguồn (Modular Architecture)
+## 📌 Tài Liệu Hướng Dẫn Chi Tiết
+- 📘 **Cẩm nang Toàn diện (Sử dụng & Deploy Ubuntu từ A-Z)**: [HUONG_DAN_SU_DUNG_VA_DEPLOY.md](file:///D:/TienNV/web/demo/IMU/HUONG_DAN_SU_DUNG_VA_DEPLOY.md)
+- 👉 **Hướng dẫn sử dụng đầy đủ**: [USER_GUIDE.md](file:///D:/TienNV/web/demo/IMU/USER_GUIDE.md)
+- 👉 **Hướng dẫn Deploy Server Ubuntu chuyên sâu**: [UBUNTU_DEPLOY_GUIDE.md](file:///D:/TienNV/web/demo/IMU/UBUNTU_DEPLOY_GUIDE.md)
+
+---
+
+## 🚀 Khởi Động Nhanh
+
+### 1. Khởi động Server (Node.js thuần, 0 dependency phức tạp)
+```bash
+# Mở thư mục dự án
+cd D:\TienNV\web\demo\IMU
+
+# Khởi động máy chủ
+node server.js
+```
+
+### 2. Truy cập Web Dashboard
+- **Máy tính cục bộ**: [http://localhost:3001](http://localhost:3001)
+- **Điện thoại / Máy tính bảng cùng mạng LAN**: `http://<IP_Server>:3001` (ví dụ: `http://172.30.1.41:3001`)
+
+### 3. Thiết bị phần cứng kết nối vào Cổng 3000
+- **Raw TCP Socket**: `<IP_Server>:3000` (dành cho ESP32, SIMCom, C++ stream gói tin thô `UURT,len:{...}`)
+- **WebSocket Gateway**: `ws://<IP_Server>:3000/ws/imu`
+- **HTTP POST API**: `POST http://<IP_Server>:3000/api/telemetry`
+- **REST API tra cứu thiết bị**: `GET http://<IP_Server>:3000/api/devices`
+
+---
+
+## 🌟 Tính Năng Chính
+
+1. **Kiến Trúc Tách Biệt Cổng 3000 & 3001**:
+   - **Port 3000**: Cổng Gateway chuyên biệt thu nhận dữ liệu phần cứng với bộ phân tích gói tin UURT tốc độ cao, hỗ trợ đa giao thức (Raw TCP, WebSocket, HTTP POST).
+   - **Port 3001**: Màn hình Web Dashboard phục vụ người dùng theo dõi theo thời gian thực.
+2. **Nhận Diện 12 Tư Thế Chuẩn Y Sinh (IMU Research)**:
+   - Tự động phân loại các mã hành động: `SA1`..`SA6`, `DA1`..`DA6`, `ADJUST`, `LEAN_LEFT`, `LEAN_RIGHT`, `LEAN_BACK` thành các hình ảnh minh họa cơ sinh học rõ nét thể hiện trục cột sống và độ gập thắt lưng.
+3. **Quản Lý Đa Thiết Bị (Multi-Device Management)**:
+   - Server tự động phát hiện IP của từng thiết bị gửi gói tin.
+   - Thanh chọn `Device IP` dạng dropdown cho phép chọn thiết bị muốn xem dữ liệu.
+   - Tự động chọn thiết bị kết nối đầu tiên làm mặc định.
+4. **Cơ Chế Đệm 2 Giai Đoạn Chống Chập Chờn Mạng (3-5s Grace Period)**:
+   - Khi mạng Wi-Fi yếu hoặc mất tín hiệu tạm thời: Chuyển sang trạng thái Loading màu vàng `Reconnecting...` trong 4s, giữ nguyên ảnh và chỉ số trên màn hình để tránh chớp tắt khó chịu.
+   - Khi có tín hiệu lại: Tự động khôi phục Live Xanh lập tức.
+   - Khi sau 4s hoàn toàn im lặng: Chuyển sang trạng thái Mất kết nối màu Đỏ (`Disconnected`).
+5. **Giao Diện Chuẩn Quốc Tế & Song Ngữ EN / KO**:
+   - Thiết kế nền sáng hiện đại, độ tương phản cao, tối ưu cho cả desktop lẫn thiết bị di động.
+   - Chuyển đổi ngôn ngữ tức thì giữa **English (Mặc định)** và **Tiếng Hàn (KO)**.
+6. **Nhật Ký Dữ Liệu Socket (Real-time Socket Logs)**:
+   - Terminal màu tối hiển thị dòng dữ liệu thô, có nút Bật/Tắt xem log, Tự động cuộn, Tạm dừng, Sao chép dữ liệu thô.
+7. **Bộ Giả Lập Tư Thế (Simulator)**:
+   - Mặc định ẩn gọn gàng, cho phép kích hoạt nhanh các tư thế mẫu và chế độ tự động chạy demo để kiểm thử.
+
+---
+
+## 📁 Cấu Trúc Mã Nguồn
 
 ```
 IMU/
 ├── assets/
-│   └── postures/               # Bộ ảnh minh họa tư thế y sinh chuẩn
+│   └── postures/           # Bộ hình ảnh minh họa tư thế y sinh chuẩn
 │       ├── standing.jpg
-│       ├── walking.jpg
-│       ├── sitting.jpg
-│       ├── bending.jpg
-│       ├── fall.jpg
-│       └── lying.jpg
+│       ├── waist_bent_45.jpg
+│       ├── waist_bent_90.jpg
+│       ├── full_squat.jpg
+│       ├── adjust.jpg
+│       ├── lean_left.jpg
+│       ├── lean_right.jpg
+│       └── lean_back.jpg
 ├── css/
-│   └── style.css               # Design system & CSS custom properties (Light/Dark tokens)
+│   └── style.css           # Bảng phong cách CSS Design System
 ├── js/
-│   ├── constants.js            # Hằng số toàn cục, Enums tư thế & từ điển đa ngữ VI/EN
-│   ├── sound-fx.js             # Bộ tổng hợp âm thanh Web Audio API (Click, Bước chân, Còi SOS)
-│   ├── theme-manager.js        # Trình quản lý chế độ Sáng / Tối độc lập
-│   ├── imu-engine.js           # Bộ xử lý tín hiệu EMA, đếm bước, nhận diện tư thế & phát hiện ngã
-│   ├── hardware-connector.js   # Module kết nối đa kênh: Simulator, USB Serial, BLE, Mobile
-│   ├── posture-visualizer.js   # Khung hiển thị ảnh minh họa tư thế + Hộp cảm biến 3D PIP (Three.js)
-│   ├── telemetry-charts.js     # Trình quản lý biểu đồ viễn trắc gia tốc & góc nghiêng (Chart.js)
-│   └── app.js                  # Bộ điều phối trung tâm (Controller)
+│   ├── constants.js        # Cấu hình tư thế, quy tắc ánh xạ & từ điển EN/KO
+│   ├── sound-fx.js         # Âm thanh phản hồi Web Audio API
+│   ├── theme-manager.js    # Quản lý giao diện sáng
+│   ├── imu-engine.js       # Bộ lọc EMA, xử lý góc nghiêng & thuật toán chuyển động
+│   ├── hardware-connector.js # Kết nối WebSocket & quản lý luồng dữ liệu
+│   ├── posture-visualizer.js # Bộ cập nhật hình ảnh minh họa tư thế
+│   └── app.js              # Bộ điều phối chính Dashboard (Multi-device, 2-stage watchdog)
 ├── arduino/
-│   └── esp32_mpu6050_imu.ino   # Firmware Arduino/ESP32 nạp chip MPU6050 (50Hz CSV stream)
-├── index.html                  # Giao diện chính Dashboard Responsive
-├── package.json                # Cấu hình dự án & scripts chạy
-├── server.js                   # Máy chủ HTTP tĩnh thuần (Node.js built-in, 0 npm install)
-└── README.md                   # Tài liệu hướng dẫn
+│   ├── esp32_uurt_device.ino   # Firmware ESP32 kết nối Cổng 3000 bắn gói tin UURT
+│   └── esp32_mpu6050_imu.ino   # Firmware ESP32 đọc cảm biến MPU6050
+├── index.html              # Màn hình Dashboard HTML
+├── server.js               # Máy chủ Gateway Cổng 3000 & Web Dashboard Cổng 3001
+├── USER_GUIDE.md           # Sách hướng dẫn sử dụng chi tiết
+└── README.md               # Tài liệu tóm tắt dự án
 ```
 
 ---
-
-## 🚀 Hướng Dẫn Chạy Nhanh
-
-Hệ thống chạy trên nền **Pure JavaScript + Node.js thuần**, **không cần cài đặt `npm install`**!
-
-### Cách 1: Khởi động qua Node.js (Khuyên dùng)
-Mở terminal tại thư mục dự án và chạy:
-```bash
-npm start
-# hoặc
-node server.js
-```
-
-Trình duyệt sẽ hiển thị:
-- **Trên máy tính**: Mở [http://localhost:3000](http://localhost:3000)
-- **Trên điện thoại (cùng mạng WiFi)**: Mở địa chỉ IP được hiển thị trong terminal (ví dụ: `http://192.168.1.xxx:3000`)
-
-### Cách 2: Mở trực tiếp bằng Live Server
-Bạn có thể mở trực tiếp file `index.html` bằng tiện ích **Live Server** của VS Code.
-
----
-
-## 📱 Dùng Điện Thoại Di Động Làm Cảm Biến IMU
-1. Mở trình duyệt trên điện thoại (Chrome trên Android hoặc Safari trên iOS), truy cập `http://<IP-máy-tính>:3000`.
-2. Bấm nút **"Cảm biến ĐT"** trên giao diện web.
-3. Cho phép quyền truy cập Motion & Orientation.
-4. Đút điện thoại vào túi áo ngực hoặc túi quần, bước đi, đứng, ngồi hoặc cúi xuống để xem hệ thống phân tích và nhận diện tương ứng!
-
----
-
-## 🔌 Kết Nối Thiết Bị Thật (ESP32 / Arduino + MPU6050)
-1. Nạp file code có sẵn trong thư mục `arduino/esp32_mpu6050_imu.ino` vào bo mạch ESP32 / Arduino.
-2. Nối chân I2C MPU6050:
-   - `VCC` -> `3.3V`
-   - `GND` -> `GND`
-   - `SDA` -> `GPIO 21`
-   - `SCL` -> `GPIO 22`
-3. Cắm cáp USB vào máy tính, mở website trên Chrome / MS Edge, bấm **"Cáp USB COM"**, chọn cổng COM và bấm **Connect**!
+*IMU Posture Recognition System - Sẵn sàng cho môi trường giám sát an toàn lao động và y sinh học.*

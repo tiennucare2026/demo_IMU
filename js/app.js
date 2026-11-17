@@ -24,23 +24,224 @@ document.addEventListener('DOMContentLoaded', () => {
   let dataLogHistory = [];
   const MAX_LOG_ROWS = 500;
 
-  // Device Connection Lifecycle State
+  // Device Connection Lifecycle State & 2-Stage Grace Period (3-5s Loading before Disconnect)
   let isDeviceLive = false;
+  let isDeviceReconnecting = false;
   let deviceWatchdogTimer = null;
-  const DEVICE_TIMEOUT_MS = 6000; // 6s timeout if real device stops streaming
+  let disconnectGraceTimer = null;
+  const HEARTBEAT_TIMEOUT_MS = 2500; // 2.5s without packet -> Enter Reconnecting Loading State
+  const RECONNECT_GRACE_MS = 4000;   // 4s grace period (3-5s) before officially declaring Disconnected
+  const DEVICE_EXPIRATION_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes (120,000 ms) inactivity -> purge from live menu
+  const DEVICE_CLEANUP_INTERVAL_MS = 5 * 1000;        // Sweep every 5 seconds to refresh expired devices
 
-  // 2. Hardware Connector & Packet Processing Pipeline
-  const connector = new HardwareConnector((packet) => {
-    // Check for explicit disconnect notification from server
-    if (packet && packet.type === 'device_disconnect') {
-      console.warn('⚡ [Device Disconnected Event from Gateway]:', packet);
-      clearTimeout(deviceWatchdogTimer);
-      isDeviceLive = false;
-      setDisconnectedState();
+  // Multi-Device Registry & Active Selection State
+  let connectedDeviceIps = [];
+  let selectedDeviceIp = null;
+  const deviceDataStore = new Map(); // ip -> { packet, lastSeen }
+
+  // Socket Server Host Tracking & Header Indicator
+  const initialHost = window.location.hostname || '127.0.0.1';
+  let socketServerAddress = (initialHost === 'localhost' || initialHost === '127.0.0.1') ? '127.0.0.1:3000' : `${initialHost}:3000`;
+  let isSocketServerConnected = false;
+
+  function updateSocketHeaderUI() {
+    const headerContainer = document.getElementById('connection-source-container');
+    const headerDot = document.getElementById('connection-source-dot');
+    const headerBadge = document.getElementById('connection-source-badge');
+    const isLight = document.documentElement.classList.contains('light');
+
+    if (headerBadge) {
+      headerBadge.innerText = socketServerAddress;
+    }
+
+    if (isSocketServerConnected) {
+      if (headerContainer) {
+        headerContainer.className = isLight
+          ? 'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-xs transition-all duration-300 shadow-xs'
+          : 'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs transition-all duration-300 shadow-xs';
+      }
+      if (headerDot) {
+        headerDot.className = 'w-2 h-2 rounded-full bg-emerald-500 beacon-dot';
+      }
+      if (headerBadge) {
+        headerBadge.className = 'font-mono text-cyan-700 dark:text-cyan-300 font-bold text-xs truncate';
+      }
+    } else {
+      if (headerContainer) {
+        headerContainer.className = 'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs transition-all duration-300 shadow-xs';
+      }
+      if (headerDot) {
+        headerDot.className = 'w-2 h-2 rounded-full bg-red-500 beacon-dot';
+      }
+      if (headerBadge) {
+        headerBadge.className = 'font-mono text-red-500 font-bold text-xs truncate';
+      }
+    }
+  }
+
+  function updateDeviceListUI() {
+    const isKo = (currentLang === 'ko');
+    const select = document.getElementById('device-ip-select');
+    const countBadge = document.getElementById('device-count-badge');
+    const ipBox = document.getElementById('device-ip-box');
+    const unit = isKo ? '대' : 'dev';
+
+    if (countBadge) {
+      countBadge.innerText = `${connectedDeviceIps.length} ${unit}`;
+    }
+
+    if (!select) return;
+
+    // Case 1: No devices connected or all expired (>2m)
+    if (connectedDeviceIps.length === 0) {
+      select.innerHTML = `<option value="" disabled selected>${isKo ? '연결된 기기 없음' : 'No Devices'}</option>`;
+      selectedDeviceIp = null;
+      if (ipBox) {
+        ipBox.classList.remove('connected', 'reconnecting');
+        ipBox.classList.add('disconnected');
+      }
       return;
     }
 
-    // Check if incoming packet is from UURT Device Socket
+    // Default to first connected device if not selected or current selection disappeared
+    if (!selectedDeviceIp || !connectedDeviceIps.includes(selectedDeviceIp)) {
+      selectedDeviceIp = connectedDeviceIps[0];
+    }
+
+    // Populate options (clean IP address, no default label)
+    let html = '';
+    connectedDeviceIps.forEach((ip) => {
+      const isSelected = (ip === selectedDeviceIp);
+      html += `<option value="${ip}" ${isSelected ? 'selected' : ''}>${ip}</option>`;
+    });
+    select.innerHTML = html;
+    select.value = selectedDeviceIp;
+  }
+
+  // Periodic Sweeper: Removes devices that have been inactive/disconnected for > 2 minutes (120 seconds)
+  function cleanupExpiredDevices() {
+    const now = Date.now();
+    let listChanged = false;
+    const remainingIps = [];
+
+    connectedDeviceIps.forEach(ip => {
+      const data = deviceDataStore.get(ip);
+      const lastSeen = (data && data.lastSeen) ? data.lastSeen : 0;
+      const inactiveDuration = now - lastSeen;
+
+      if (inactiveDuration > DEVICE_EXPIRATION_TIMEOUT_MS) {
+        console.warn(`🗑️ [Device Expired]: Device IP "${ip}" inactive for ${Math.round(inactiveDuration / 1000)}s (>2m). Cleared from live dropdown.`);
+        deviceDataStore.delete(ip);
+        listChanged = true;
+      } else {
+        remainingIps.push(ip);
+      }
+    });
+
+    if (listChanged) {
+      connectedDeviceIps = remainingIps;
+      console.log(`📋 [Live Devices Updated]: ${connectedDeviceIps.length} active device(s) remaining: [${connectedDeviceIps.join(', ')}]`);
+
+      // If the currently selected device was expired and removed:
+      if (!selectedDeviceIp || !connectedDeviceIps.includes(selectedDeviceIp)) {
+        if (connectedDeviceIps.length > 0) {
+          selectedDeviceIp = connectedDeviceIps[0];
+          console.log(`🔄 [Auto-Switched Device]: Switched to live device IP: ${selectedDeviceIp}`);
+          const cached = deviceDataStore.get(selectedDeviceIp);
+          if (cached && cached.packet) {
+            handleUURTDevicePacket(cached.packet, true);
+          }
+        } else {
+          selectedDeviceIp = null;
+          console.log(`⚠️ [No Live Devices]: All devices expired after 2 minutes. Resetting dashboard to Disconnected.`);
+          setDisconnectedState();
+        }
+      }
+
+      updateDeviceListUI();
+    }
+  }
+
+  // Periodic background sweeper running every 5 seconds
+  setInterval(cleanupExpiredDevices, DEVICE_CLEANUP_INTERVAL_MS);
+
+  // Device selection change event listener
+  const deviceSelectEl = document.getElementById('device-ip-select');
+  if (deviceSelectEl) {
+    deviceSelectEl.addEventListener('change', (e) => {
+      const newIp = e.target.value;
+      if (!newIp || newIp === selectedDeviceIp) return;
+      console.log(`🔄 [Device Switch]: User selected device IP: ${newIp}`);
+      selectedDeviceIp = newIp;
+
+      // Immediately render cached data of this device if available
+      const cached = deviceDataStore.get(selectedDeviceIp);
+      if (cached && cached.packet) {
+        handleUURTDevicePacket(cached.packet, true);
+      }
+    });
+  }
+
+  // 2. Hardware Connector & Packet Processing Pipeline
+  const connector = new HardwareConnector((packet) => {
+    // 0. Server Info packet (Socket IP & Port)
+    if (packet && packet.type === 'server_info') {
+      if (packet.socketAddress) {
+        socketServerAddress = packet.socketAddress;
+      } else if (packet.socketIp) {
+        socketServerAddress = `${packet.socketIp}:${packet.socketPort || 3000}`;
+      }
+      isSocketServerConnected = true;
+      updateSocketHeaderUI();
+      return;
+    }
+
+    // 1. Device list update from server
+    if (packet && packet.type === 'device_list') {
+      console.log('📋 [Device List from Server]:', packet.devices);
+      if (Array.isArray(packet.devices)) {
+        packet.devices.forEach(ip => {
+          if (!connectedDeviceIps.includes(ip)) {
+            connectedDeviceIps.push(ip);
+          }
+          if (!deviceDataStore.has(ip)) {
+            deviceDataStore.set(ip, { packet: null, lastSeen: Date.now() });
+          }
+        });
+        if (!selectedDeviceIp || !connectedDeviceIps.includes(selectedDeviceIp)) {
+          selectedDeviceIp = connectedDeviceIps.length > 0 ? connectedDeviceIps[0] : null;
+        }
+        updateDeviceListUI();
+        if (!selectedDeviceIp) {
+          setDisconnectedState();
+        }
+      }
+      return;
+    }
+
+    // 2. Explicit disconnect notification from server
+    if (packet && packet.type === 'device_disconnect') {
+      console.warn('⚡ [Device Disconnected Event from Gateway]:', packet);
+      const disconnectedIp = packet.deviceIp;
+      // Note: We do NOT immediately purge the IP from connectedDeviceIps here!
+      // The device remains in the dropdown for 2 minutes to allow reconnecting.
+      // After 2 minutes of no packets, cleanupExpiredDevices() sweeps and removes it.
+      if (!disconnectedIp || disconnectedIp === selectedDeviceIp) {
+        clearTimeout(deviceWatchdogTimer);
+        clearTimeout(disconnectGraceTimer);
+        if (isDeviceLive) {
+          setReconnectingState();
+          disconnectGraceTimer = setTimeout(() => {
+            setDisconnectedState();
+          }, RECONNECT_GRACE_MS);
+        } else {
+          setDisconnectedState();
+        }
+      }
+      return;
+    }
+
+    // 3. Telemetry packet from device
     if (packet.source === 'uurt_socket' || packet.type === 'device_telemetry') {
       handleUURTDevicePacket(packet);
       return;
@@ -108,33 +309,79 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   window.setStandbyOverlay = setStandbyOverlay;
 
+  // ================= 2-STAGE RECONNECTING STATE (3-5s GRACE PERIOD WITH LOADING STATE) ================= //
+  function setReconnectingState() {
+    if (!isDeviceLive || isDeviceReconnecting) return;
+    isDeviceReconnecting = true;
+    const isKo = (currentLang === 'ko');
+    const loadingText = isKo ? '재연결 중...' : 'Reconnecting...';
+
+    console.warn('⏳ [Connection Weak]: Entering 4s Reconnecting Grace Period...');
+
+    // 1. Device Action Badge -> Amber Loading Pill with Ping Indicator
+    const actionBadge = document.getElementById('device-action-badge');
+    const actionDot = document.getElementById('device-action-dot');
+    const actionVal = document.getElementById('device-action-val');
+
+    if (actionBadge) {
+      actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
+    }
+    if (actionDot) {
+      actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-500 animate-ping';
+    }
+    if (actionVal) {
+      actionVal.innerText = loadingText;
+      actionVal.className = 'text-amber-700 dark:text-amber-400 font-bold font-mono';
+    }
+
+    // 2. UURT Bar -> Amber Pulse
+    const uurtDot = document.getElementById('uurt-socket-dot');
+    const uurtRadio = document.getElementById('uurt-radio-icon');
+    const ipBox = document.getElementById('device-ip-box');
+
+    if (uurtDot) {
+      uurtDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 beacon-dot shrink-0';
+    }
+    if (uurtRadio) {
+      uurtRadio.className = 'w-4 h-4 text-amber-500 animate-pulse';
+    }
+    if (ipBox) {
+      ipBox.classList.remove('connected', 'disconnected');
+      ipBox.classList.add('reconnecting');
+    }
+
+    // 3. Posture Confidence Pill -> Signal Weak
+    const confPill = document.getElementById('posture-confidence-pill');
+    if (confPill) {
+      confPill.className = 'text-[10px] sm:text-[11px] text-amber-600 dark:text-amber-400 font-mono font-semibold truncate';
+      setValText('posture-confidence', isKo ? '신호 약함' : 'Signal Weak');
+    }
+
+    // Arm Grace Period Countdown: If 4s elapse with no packets, officially disconnect!
+    clearTimeout(disconnectGraceTimer);
+    disconnectGraceTimer = setTimeout(() => {
+      console.warn('❌ [Grace Period Expired]: No response after 4s -> Officially Disconnected.');
+      isDeviceReconnecting = false;
+      setDisconnectedState();
+    }, RECONNECT_GRACE_MS);
+  }
+  window.setReconnectingState = setReconnectingState;
+
   // ================= DEVICE DISCONNECTED STATE (ALL ICONS & LIVE EFFECTS TURN RED) ================= //
   function setDisconnectedState() {
+    clearTimeout(deviceWatchdogTimer);
+    clearTimeout(disconnectGraceTimer);
     isDeviceLive = false;
+    isDeviceReconnecting = false;
     const isKo = (currentLang === 'ko');
 
-    // 1. Header Live Indicator -> Turn Red
-    const headerContainer = document.getElementById('connection-source-container');
-    const headerDot = document.getElementById('connection-source-dot');
-    const headerBadge = document.getElementById('connection-source-badge');
-    if (headerContainer) {
-      headerContainer.className = 'hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-xs transition-all duration-300';
-    }
-    if (headerDot) {
-      headerDot.className = 'w-2 h-2 rounded-full bg-red-500 beacon-dot';
-    }
-    if (headerBadge) {
-      headerBadge.innerText = isKo ? '기기 연결 끊김' : 'Disconnected';
-      headerBadge.className = 'font-mono text-red-500 font-bold';
-    }
+    // 1. Refresh Header Socket IP Indicator
+    updateSocketHeaderUI();
 
     // 2. UURT Device Telemetry Bar -> Turn Red
     const uurtDot = document.getElementById('uurt-socket-dot');
     const uurtRadio = document.getElementById('uurt-radio-icon');
-    const uurtStatus = document.getElementById('uurt-connection-status');
     const ipBox = document.getElementById('device-ip-box');
-    const ipIcon = document.getElementById('device-ip-icon');
-    const ipVal = document.getElementById('device-ip-val');
 
     if (uurtDot) {
       uurtDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 beacon-dot shrink-0';
@@ -142,19 +389,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (uurtRadio) {
       uurtRadio.className = 'w-4 h-4 text-red-500 animate-pulse';
     }
-    if (uurtStatus) {
-      uurtStatus.innerText = isKo ? '연결 끊김 (포트 3000)' : 'Disconnected (Port 3000)';
-      uurtStatus.className = 'px-3 py-1 rounded-full text-xs font-mono font-bold bg-red-500/15 text-red-600 border border-red-500/40 shadow-sm transition-colors duration-300 animate-pulse';
-    }
     if (ipBox) {
-      ipBox.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 shadow-inner transition-colors duration-300';
-    }
-    if (ipIcon) {
-      ipIcon.className = 'w-4 h-4 text-red-500 shrink-0';
-    }
-    if (ipVal) {
-      ipVal.innerText = isKo ? '연결 끊김' : 'Disconnected';
-      ipVal.className = 'font-mono text-red-500 font-bold text-xs sm:text-sm tracking-wide';
+      ipBox.classList.remove('connected', 'reconnecting');
+      ipBox.classList.add('disconnected');
     }
     setValText('device-port-val', 'TCP :3000');
 
@@ -168,31 +405,18 @@ document.addEventListener('DOMContentLoaded', () => {
       postureHeaderIcon.className = 'w-4 h-4 text-red-500';
     }
     if (actionBadge) {
-      actionBadge.className = 'px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-red-500/10 text-red-500 border border-red-500/30 flex items-center gap-1.5 shadow-sm transition-all duration-300';
+      actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-red-500/10 text-red-500 border border-red-500/30 flex items-center gap-2 shadow-sm transition-all duration-300';
     }
     if (actionDot) {
-      actionDot.className = 'w-2 h-2 rounded-full bg-red-500 beacon-dot';
+      actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-red-500 beacon-dot';
     }
     if (actionVal) {
-      actionVal.innerText = '--';
+      actionVal.innerText = isKo ? '연결 끊김' : 'Disconnected';
       actionVal.className = 'text-red-500 font-bold font-mono';
     }
 
-    // 4. Current Posture Badges & Metric Cards -> Turn Red / Idle
-    const postureBadge = document.getElementById('current-posture-badge');
-    const postureDot = document.getElementById('current-posture-dot');
-    const postureBadgeLabel = document.getElementById('current-posture-badge-label');
+    // 4. Current Posture Metric Card -> Turn Red / Idle
     const confPill = document.getElementById('posture-confidence-pill');
-
-    if (postureBadge) {
-      postureBadge.className = 'inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border text-xs sm:text-sm font-semibold bg-red-500/10 text-red-500 border-red-500/30 backdrop-blur-md shadow-md transition-all duration-300';
-    }
-    if (postureDot) {
-      postureDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-red-500 beacon-dot';
-    }
-    if (postureBadgeLabel) {
-      postureBadgeLabel.innerText = isKo ? '연결 끊김' : 'Disconnected';
-    }
     if (confPill) {
       confPill.className = 'text-[10px] sm:text-[11px] text-red-400 font-mono font-semibold truncate';
     }
@@ -234,28 +458,13 @@ document.addEventListener('DOMContentLoaded', () => {
     isDeviceLive = true;
     const isKo = (currentLang === 'ko');
 
-    // 1. Header Live Indicator -> Green
-    const headerContainer = document.getElementById('connection-source-container');
-    const headerDot = document.getElementById('connection-source-dot');
-    const headerBadge = document.getElementById('connection-source-badge');
-    if (headerContainer) {
-      headerContainer.className = 'hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs transition-all duration-300';
-    }
-    if (headerDot) {
-      headerDot.className = 'w-2 h-2 rounded-full bg-emerald-400 beacon-dot';
-    }
-    if (headerBadge) {
-      headerBadge.innerText = `Device Live (${actionStr || 'SA1'})`;
-      headerBadge.className = 'font-mono text-emerald-400 font-bold';
-    }
+    // 1. Refresh Header Socket IP Indicator
+    updateSocketHeaderUI();
 
     // 2. UURT Device Telemetry Bar -> Green / Cyan
     const uurtDot = document.getElementById('uurt-socket-dot');
     const uurtRadio = document.getElementById('uurt-radio-icon');
-    const uurtStatus = document.getElementById('uurt-connection-status');
     const ipBox = document.getElementById('device-ip-box');
-    const ipIcon = document.getElementById('device-ip-icon');
-    const ipVal = document.getElementById('device-ip-val');
 
     if (uurtDot) {
       uurtDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 beacon-dot shrink-0';
@@ -263,19 +472,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (uurtRadio) {
       uurtRadio.className = 'w-4 h-4 text-cyan-400 animate-pulse';
     }
-    if (uurtStatus) {
-      uurtStatus.innerText = isKo ? `실시간 수신 중 (${actionStr})` : `Live Data (${actionStr})`;
-      uurtStatus.className = 'px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-600 text-white shadow-sm transition-colors duration-300';
-    }
     if (ipBox) {
-      ipBox.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 shadow-inner transition-colors duration-300';
-    }
-    if (ipIcon) {
-      ipIcon.className = 'w-4 h-4 text-cyan-400 shrink-0';
-    }
-    if (ipVal) {
-      ipVal.innerText = devIp || '127.0.0.1';
-      ipVal.className = 'font-mono text-cyan-300 font-bold text-xs sm:text-sm tracking-wide';
+      ipBox.classList.remove('disconnected', 'reconnecting');
+      ipBox.classList.add('connected');
     }
     setValText('device-port-val', devPort || 'TCP :3000');
 
@@ -289,14 +488,14 @@ document.addEventListener('DOMContentLoaded', () => {
       postureHeaderIcon.className = 'w-4 h-4 text-cyan-500';
     }
     if (actionBadge) {
-      actionBadge.className = 'px-2.5 py-0.5 rounded-full font-mono text-xs font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 flex items-center gap-1.5 shadow-sm transition-all duration-300';
+      actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-cyan-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
     }
     if (actionDot) {
-      actionDot.className = 'w-2 h-2 rounded-full bg-cyan-400 beacon-dot';
+      actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-cyan-500 beacon-dot';
     }
     if (actionVal) {
       actionVal.innerText = actionStr || '--';
-      actionVal.className = 'text-cyan-300 font-bold font-mono';
+      actionVal.className = 'text-cyan-700 dark:text-cyan-300 font-bold font-mono';
     }
 
     const confPill = document.getElementById('posture-confidence-pill');
@@ -308,48 +507,124 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.lucide) lucide.createIcons();
   }
 
+  function firstDefined(...vals) {
+    for (let i = 0; i < vals.length; i++) {
+      if (vals[i] != null && vals[i] !== '') return vals[i];
+    }
+    return null;
+  }
+
   // Handle live incoming packets from UURT Device
-  function handleUURTDevicePacket(pkt) {
+  function handleUURTDevicePacket(pkt, forceRender = false) {
     if (connector) {
       connector.stopSimulator();
     }
 
-    // Arm watchdog timer: if no packet arrives for 6s, switch to Disconnected State
+    const isKo = (currentLang === 'ko');
+    const devIp = pkt.deviceIp || (pkt.source === 'simulator' ? (isKo ? '내부 시뮬레이터' : 'Internal Simulator') : '127.0.0.1');
+
+    // Merge partial telemetry streams per device IP:
+    // High-frequency IMU motion packets (10Hz) do NOT contain cps/doserate/neutron,
+    // while UURT packets (1Hz) carry radiation metrics. Preserve last known values!
+    const prevEntry = deviceDataStore.get(devIp) || {};
+    const pktCps = firstDefined(pkt.cps, pkt.CPS);
+    const pktDose = firstDefined(pkt.doserate, pkt.doseRate, pkt.dose);
+    const pktNeutron = firstDefined(pkt.neutron, pkt.Neutron);
+    const pktCalib = (Array.isArray(pkt.calib) && pkt.calib.length >= 3) ? pkt.calib : null;
+
+    const mergedCps = pktCps != null ? String(pktCps).trim() : (prevEntry.cps != null ? prevEntry.cps : '0');
+    const mergedDose = pktDose != null ? String(pktDose).trim() : (prevEntry.doserate != null ? prevEntry.doserate : '0.00');
+    const mergedNeutron = pktNeutron != null ? String(pktNeutron).trim() : (prevEntry.neutron != null ? prevEntry.neutron : '0.00');
+    const mergedCalib = pktCalib || prevEntry.calib || [0, 9.81, 0];
+
+    const mergedPacket = Object.assign({}, prevEntry.packet || {}, pkt, {
+      cps: mergedCps,
+      doserate: mergedDose,
+      neutron: mergedNeutron,
+      calib: mergedCalib,
+      action: pkt.action || (prevEntry.packet && prevEntry.packet.action) || null,
+      posture: pkt.posture || (prevEntry.packet && prevEntry.packet.posture) || null
+    });
+
+    // Always cache merged state per device IP
+    deviceDataStore.set(devIp, {
+      packet: mergedPacket,
+      lastSeen: Date.now(),
+      cps: mergedCps,
+      doserate: mergedDose,
+      neutron: mergedNeutron,
+      calib: mergedCalib
+    });
+
+    // Auto-register IP if new
+    if (!connectedDeviceIps.includes(devIp) && devIp !== 'Internal Simulator' && devIp !== '내부 시뮬레이터') {
+      connectedDeviceIps.push(devIp);
+      // Auto-select first connected device if none selected yet
+      if (!selectedDeviceIp) {
+        selectedDeviceIp = connectedDeviceIps[0];
+      }
+      updateDeviceListUI();
+    }
+
+    if (!selectedDeviceIp) {
+      selectedDeviceIp = devIp;
+      updateDeviceListUI();
+    }
+
+    // Always log raw packet in real-time terminal log viewer (using original pkt so missing fields show '--' instead of fake '0')
+    appendSocketLog(pkt);
+
+    // CRITICAL MULTI-DEVICE FILTER:
+    // Only update main dashboard view if packet is from the selected device IP!
+    if (!forceRender && devIp !== selectedDeviceIp) {
+      return;
+    }
+
+    // Cancel any pending disconnect countdown and clear reconnecting state!
+    clearTimeout(disconnectGraceTimer);
+    isDeviceReconnecting = false;
+
+    // Reset heartbeat timer: if no packet arrives for 2500ms (connection jitter / poor signal),
+    // enter Reconnecting Loading State (3-5s grace window) instead of abruptly disconnecting!
     clearTimeout(deviceWatchdogTimer);
     deviceWatchdogTimer = setTimeout(() => {
-      console.warn('⚠️ [Heartbeat Timeout]: No device packets for 6s -> Transitioning to Disconnected State');
-      setDisconnectedState();
-    }, DEVICE_TIMEOUT_MS);
+      console.warn(`⚠️ [Heartbeat Timeout for ${selectedDeviceIp}]: No device packets for 2.5s -> Entering Reconnecting Loading State`);
+      setReconnectingState();
+    }, HEARTBEAT_TIMEOUT_MS);
 
     let rawActionStr = '';
     if (pkt && typeof pkt === 'object') {
       const actKey = Object.keys(pkt).find(k => /^action$/i.test(k));
       if (actKey && pkt[actKey] != null) {
         rawActionStr = String(pkt[actKey]).trim();
-      } else if (pkt.posture) {
+      } else if (pkt.posture && pkt.posture !== 'unknown') {
         rawActionStr = String(pkt.posture).trim();
       }
     }
+    // Fallback to previously known action if this packet is radiation-only (no Action field)
+    if (!rawActionStr && mergedPacket.action && mergedPacket.action !== 'RAW_FRAME') {
+      rawActionStr = String(mergedPacket.action).trim();
+    }
+
     const rawActionUpper = rawActionStr.toUpperCase().trim().replace(/[-\s]+/g, '_');
     const isRecognized = VALID_DEVICE_ACTIONS.includes(rawActionUpper);
-    const isKo = (currentLang === 'ko');
 
-    console.log(`⚡ [handleUURTDevicePacket]: Action = "${rawActionStr}" | Recognized = ${isRecognized}`);
+    console.log(`⚡ [handleUURTDevicePacket for ${devIp}]: Action = "${rawActionStr}" | Recognized = ${isRecognized} | CPS=${mergedCps} | Dose=${mergedDose}`);
 
-    const devIp = pkt.deviceIp || (pkt.source === 'simulator' ? (isKo ? '내부 시뮬레이터' : 'Internal Simulator') : '127.0.0.1');
     const devPort = pkt.devicePort ? `${pkt.deviceProtocol || 'TCP'} :${pkt.devicePort}` : (pkt.deviceProtocol ? `${pkt.deviceProtocol} :3000` : 'TCP :3000');
 
     // Restore live green / cyan state
-    setConnectedLiveState(isRecognized ? rawActionUpper : (rawActionStr || '?'), devIp, devPort);
+    setConnectedLiveState(isRecognized ? rawActionUpper : (rawActionStr || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort);
 
-    // Update Top Metric Cards (CPS, Doserate, Neutron)
-    const cpsVal = (pkt.cps != null && pkt.cps !== '') ? String(pkt.cps) : '0';
-    const doserateVal = (pkt.doserate != null && pkt.doserate !== '') ? String(pkt.doserate) : '0.00';
-    const neutronVal = (pkt.neutron != null && pkt.neutron !== '') ? String(pkt.neutron) : '0.00';
+    // Update Top Metric Cards using merged values (prevents 10Hz IMU packets from resetting 1Hz radiation readings to 0)
+    setValText('card-cps-val', mergedCps);
+    setValText('card-doserate-val', mergedDose);
+    setValText('card-neutron-val', mergedNeutron);
 
-    setValText('card-cps-val', cpsVal);
-    setValText('card-doserate-val', doserateVal);
-    setValText('card-neutron-val', neutronVal);
+    // If packet had no action field at all and we have no prior action, keep current posture cleanly without error overlay
+    if (!rawActionStr) {
+      return;
+    }
 
     // Case A: Action is VALID (One of SA1..SA6, DA1..DA6, ADJUST, LEAN_*)
     if (isRecognized) {
@@ -403,27 +678,27 @@ document.addEventListener('DOMContentLoaded', () => {
       console.warn(`⏳ [Unrecognized Action]: "${rawActionStr}" -> Showing loading overlay`);
       setPostureLoadingOverlay(true, rawActionStr || '--');
 
-      const badge = document.getElementById('current-posture-badge');
-      const badgeLabel = document.getElementById('current-posture-badge-label');
       const cardName = document.getElementById('current-posture-name');
-      const dot = document.getElementById('current-posture-dot');
-
       if (cardName) cardName.innerText = isKo ? '자세 분석 중...' : 'Analyzing Posture...';
-      if (badgeLabel) badgeLabel.innerText = isKo ? `분석 중... (${rawActionStr || '?'})` : `Analyzing... (${rawActionStr || '?'})`;
 
-      if (badge) {
-        badge.className = 'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-sm font-semibold transition-all duration-300 bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-md';
+      const actionBadge = document.getElementById('device-action-badge');
+      const actionDot = document.getElementById('device-action-dot');
+      const actionVal = document.getElementById('device-action-val');
+
+      if (actionBadge) {
+        actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
       }
-      if (dot) {
-        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping';
+      if (actionDot) {
+        actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 animate-ping';
+      }
+      if (actionVal) {
+        actionVal.innerText = isKo ? `분석 중... (${rawActionStr || '?'})` : `Analyzing... (${rawActionStr || '?'})`;
+        actionVal.className = 'text-amber-600 font-bold font-mono';
       }
 
       setValText('posture-confidence', '--%');
       updateActivePresetButton('');
     }
-
-    // Append to Real-Time Socket Log Viewer on UI
-    appendSocketLog(pkt);
   }
 
   // ================= SOCKET REAL-TIME LOG VIEWER ================= //
@@ -453,6 +728,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     lastRawPacket = pkt.raw || JSON.stringify(pkt);
 
+    // PERFORMANCE OPTIMIZATION:
+    // If the socket log panel is closed/collapsed, skip expensive DOM creation and reflow!
+    const logBody = document.getElementById('socket-log-body');
+    if (!logBody || logBody.classList.contains('hidden')) {
+      return;
+    }
+
     let calibPreview = 'None';
     if (Array.isArray(pkt.calib) && pkt.calib.length >= 3) {
       calibPreview = `[${pkt.calib[0]}, ${pkt.calib[1]}, ${pkt.calib[2]}]`;
@@ -464,7 +746,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const row = document.createElement('div');
     row.className = 'flex flex-wrap items-center gap-2 py-1.5 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 transition text-xs sm:text-sm font-mono';
 
-    const actDisplay = pkt.action || pkt.posture || 'UNKNOWN';
+    const actDisplay = pkt.action || pkt.posture || '--';
+    const logCps = (pkt.cps != null && pkt.cps !== '') ? pkt.cps : '--';
+    const logDose = (pkt.doserate != null && pkt.doserate !== '') ? pkt.doserate : '--';
+    const logNeutron = (pkt.neutron != null && pkt.neutron !== '') ? pkt.neutron : '--';
 
     row.innerHTML = `
       <span class="text-cyan-400 font-bold shrink-0">#${String(socketLogCount).padStart(3, '0')}</span>
@@ -472,9 +757,9 @@ document.addEventListener('DOMContentLoaded', () => {
       <span class="text-slate-600 shrink-0 select-none">|</span>
       <span class="text-emerald-400 shrink-0 font-sans text-xs sm:text-sm font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Action: ${actDisplay}</span>
       <span class="text-slate-600 shrink-0 select-none">|</span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">CPS: <b class="text-amber-400 font-mono text-sm font-bold">${pkt.cps || '0'}</b></span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Doserate: <b class="text-emerald-400 font-mono text-sm font-bold">${pkt.doserate || '0.00'}</b></span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Neutron: <b class="text-indigo-400 font-mono text-sm font-bold">${pkt.neutron || '0.00'}</b></span>
+      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">CPS: <b class="${logCps === '--' ? 'text-slate-500' : 'text-amber-400'} font-mono text-sm font-bold">${logCps}</b></span>
+      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Doserate: <b class="${logDose === '--' ? 'text-slate-500' : 'text-emerald-400'} font-mono text-sm font-bold">${logDose}</b></span>
+      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Neutron: <b class="${logNeutron === '--' ? 'text-slate-500' : 'text-indigo-400'} font-mono text-sm font-bold">${logNeutron}</b></span>
       <span class="text-slate-600 shrink-0 select-none">|</span>
       <span class="text-slate-400 text-xs sm:text-sm font-mono shrink-0">Calib: <span class="text-cyan-300 font-semibold">${calibPreview}</span></span>
       <span class="text-slate-600 shrink-0 select-none">|</span>
@@ -658,8 +943,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Socket Connection State Callbacks
   connector.onSocketStateChange = (isConnected, url) => {
+    isSocketServerConnected = isConnected;
+    if (url) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.hostname && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+          socketServerAddress = `${parsed.hostname}:${parsed.port || '3000'}`;
+        }
+      } catch (e) {}
+    }
+    updateSocketHeaderUI();
     if (!isConnected) {
-      setDisconnectedState();
+      if (isDeviceLive) {
+        setReconnectingState();
+      } else {
+        setDisconnectedState();
+      }
     }
   };
 
@@ -717,41 +1016,35 @@ document.addEventListener('DOMContentLoaded', () => {
   function triggerPostureChangeUI(posture, conf, actionStr) {
     const configs = window.POSTURE_CONFIGS || {};
     const cfg = configs[posture] || configs.STANDING;
-    const badge = document.getElementById('current-posture-badge');
-    const badgeLabel = document.getElementById('current-posture-badge-label');
     const cardName = document.getElementById('current-posture-name');
-    const dot = document.getElementById('current-posture-dot');
     const isLight = document.documentElement.classList.contains('light');
 
     const baseText = currentLang === 'ko' ? (cfg.labelKo || cfg.labelEn) : cfg.labelEn;
     const fullText = actionStr ? `${baseText} (${actionStr})` : baseText;
 
     if (cardName) cardName.innerText = fullText;
-    if (badgeLabel) badgeLabel.innerText = fullText;
 
-    setValText('device-action-val', actionStr || posture);
-
+    // Unified Device Action Badge (Merged from current-posture-badge + Device Action)
     const actionBadge = document.getElementById('device-action-badge');
     const actionDot = document.getElementById('device-action-dot');
+    const actionVal = document.getElementById('device-action-val');
+
+    if (actionVal) {
+      actionVal.innerText = fullText;
+    }
+
     if (actionBadge) {
-      actionBadge.className = 'px-2.5 py-0.5 rounded-full font-mono text-xs font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 flex items-center gap-1.5 shadow-sm transition-all duration-300';
+      const badgeCls = isLight ? (cfg.badgeClassLight || 'bg-cyan-50 text-cyan-700 border-cyan-300') : (cfg.badgeClassDark || 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40');
+      actionBadge.className = `px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-sm border transition-all duration-300 ${badgeCls}`;
     }
     if (actionDot) {
-      actionDot.className = 'w-2 h-2 rounded-full bg-cyan-400 beacon-dot';
+      actionDot.className = `w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full ${cfg.dotColor || 'bg-cyan-500'} beacon-dot`;
     }
 
     const confPill = document.getElementById('posture-confidence-pill');
     if (confPill) {
       confPill.className = 'text-[10px] sm:text-[11px] text-cyan-400 font-mono font-semibold truncate';
       setValText('posture-confidence', (conf || 98) + '%');
-    }
-
-    if (badge) {
-      const badgeCls = isLight ? (cfg.badgeClassLight || '') : (cfg.badgeClassDark || '');
-      badge.className = `inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-sm font-semibold transition-all duration-300 ${badgeCls}`;
-    }
-    if (dot) {
-      dot.className = `w-2.5 h-2.5 rounded-full ${cfg.dotColor || 'bg-cyan-500'} beacon-dot`;
     }
 
     updateActivePresetButton(posture.toLowerCase());
@@ -772,6 +1065,8 @@ document.addEventListener('DOMContentLoaded', () => {
   window.selectPreset = function(preset) {
     if (sound) sound.playClick();
     clearTimeout(deviceWatchdogTimer); // Disarm watchdog in manual preset test mode
+    clearTimeout(disconnectGraceTimer);
+    isDeviceReconnecting = false;
 
     setStandbyOverlay(false);
     setPostureLoadingOverlay(false);
@@ -812,35 +1107,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 2. Set UI indicators to Active Blue/Cyan Mode
-    const headerContainer = document.getElementById('connection-source-container');
-    const headerDot = document.getElementById('connection-source-dot');
-    const headerBadge = document.getElementById('connection-source-badge');
-    if (headerContainer) headerContainer.className = 'hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs transition-all duration-300';
-    if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-cyan-400 beacon-dot';
-    if (headerBadge) {
-      headerBadge.innerText = isKo ? '시뮬레이터 (Preset)' : 'Simulator (Preset)';
-      headerBadge.className = 'font-mono text-cyan-400 font-bold';
-    }
+    updateSocketHeaderUI();
 
     const uurtDot = document.getElementById('uurt-socket-dot');
     const uurtRadio = document.getElementById('uurt-radio-icon');
-    const uurtStatus = document.getElementById('uurt-connection-status');
     const ipBox = document.getElementById('device-ip-box');
-    const ipIcon = document.getElementById('device-ip-icon');
-    const ipVal = document.getElementById('device-ip-val');
     const postureHeaderIcon = document.getElementById('posture-header-icon');
 
     if (uurtDot) uurtDot.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400 beacon-dot shrink-0';
     if (uurtRadio) uurtRadio.className = 'w-4 h-4 text-cyan-400 animate-pulse';
-    if (uurtStatus) {
-      uurtStatus.innerText = isKo ? `시뮬레이터 (${mappedAction})` : `Simulator (${mappedAction})`;
-      uurtStatus.className = 'px-3 py-1 rounded-full text-xs font-mono font-bold bg-cyan-600 text-white shadow-sm transition-colors duration-300';
-    }
-    if (ipBox) ipBox.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 shadow-inner transition-colors duration-300';
-    if (ipIcon) ipIcon.className = 'w-4 h-4 text-cyan-400 shrink-0';
-    if (ipVal) {
-      ipVal.innerText = isKo ? '내부 시뮬레이터' : 'Internal Simulator';
-      ipVal.className = 'font-mono text-cyan-300 font-bold text-xs sm:text-sm tracking-wide';
+    if (ipBox) {
+      ipBox.classList.remove('disconnected', 'reconnecting');
+      ipBox.classList.add('connected');
     }
     if (postureHeaderIcon) postureHeaderIcon.className = 'w-4 h-4 text-cyan-500';
 
@@ -866,9 +1144,10 @@ document.addEventListener('DOMContentLoaded', () => {
       connector.setSimPreset(preset);
       const simCps = preset === 'adjust' ? '42' : (preset === 'full_squat' ? '28' : '15');
       const simDose = preset === 'adjust' ? '0.18' : (preset === 'full_squat' ? '0.12' : '0.08');
+      const simNeutron = preset === 'adjust' ? '0.03' : (preset === 'full_squat' ? '0.01' : '0.00');
       setValText('card-cps-val', simCps);
       setValText('card-doserate-val', simDose);
-      setValText('card-neutron-val', '0.00');
+      setValText('card-neutron-val', simNeutron);
       setValText('device-port-val', 'Simulator');
     }
 
@@ -1014,6 +1293,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (autoDemoLabel && !autoDemoTimer) {
       autoDemoLabel.innerText = isKo ? '자동 변경' : 'Auto Demo';
     }
+
+    // Update Device Listbox options and count badge for current language
+    updateDeviceListUI();
+    updateSocketHeaderUI();
   }
 
   // Initial translation apply
