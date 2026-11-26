@@ -39,6 +39,14 @@ document.addEventListener('DOMContentLoaded', () => {
   let selectedDeviceIp = null;
   const deviceDataStore = new Map(); // ip -> { packet, lastSeen }
 
+  // Action Stabilization Filter (Sliding Window + Fast Temporal Debounce)
+  // Prevents transient 1-frame glitches from flickering UI, with ultra-responsive ~100ms transition.
+  const ACTION_STABILITY_WINDOW_MS = 350; // Optimized lookback window (~3-4 frames at 10Hz)
+  const ACTION_MIN_CONFIRM_COUNT = 2;     // Fast confirm: 2 consecutive packets (~100ms at 10Hz)
+  const ACTION_LOW_RATE_GAP_MS = 500;     // Low-rate streams (<2Hz) switch directly without lag
+  const actionStabilityStore = new Map(); // ip -> { confirmedAction: string|null, history: Array<{action, ts}> }
+  let lastRenderedUiKey = null;           // Tracks last rendered "devIp|actionUpper|lang" to avoid redundant DOM repaints
+
   // Socket Server Host Tracking & Header Indicator
   const initialHost = window.location.hostname || '127.0.0.1';
   let socketServerAddress = (initialHost === 'localhost' || initialHost === '127.0.0.1') ? '127.0.0.1:3000' : `${initialHost}:3000`;
@@ -132,6 +140,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (inactiveDuration > DEVICE_EXPIRATION_TIMEOUT_MS) {
         console.warn(`🗑️ [Device Expired]: Device IP "${ip}" inactive for ${Math.round(inactiveDuration / 1000)}s (>2m). Cleared from live dropdown.`);
         deviceDataStore.delete(ip);
+        actionStabilityStore.delete(ip);
         listChanged = true;
       } else {
         remainingIps.push(ip);
@@ -313,6 +322,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function setReconnectingState() {
     if (!isDeviceLive || isDeviceReconnecting) return;
     isDeviceReconnecting = true;
+    lastRenderedUiKey = null;
     const isKo = (currentLang === 'ko');
     const loadingText = isKo ? '재연결 중...' : 'Reconnecting...';
 
@@ -373,6 +383,12 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(disconnectGraceTimer);
     isDeviceLive = false;
     isDeviceReconnecting = false;
+    lastRenderedUiKey = null;
+    if (selectedDeviceIp) {
+      actionStabilityStore.delete(selectedDeviceIp);
+    } else {
+      actionStabilityStore.clear();
+    }
     const isKo = (currentLang === 'ko');
 
     // 1. Refresh Header Socket IP Indicator
@@ -478,7 +494,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     setValText('device-port-val', devPort || 'TCP :3000');
 
-    // 3. Central Posture Result Header -> Cyan
+    // 3. Central Posture Result Header -> Cyan (only set placeholder text if not already rendered live)
     const postureHeaderIcon = document.getElementById('posture-header-icon');
     const actionBadge = document.getElementById('device-action-badge');
     const actionDot = document.getElementById('device-action-dot');
@@ -487,15 +503,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (postureHeaderIcon) {
       postureHeaderIcon.className = 'w-4 h-4 text-cyan-500';
     }
-    if (actionBadge) {
-      actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-cyan-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
-    }
-    if (actionDot) {
-      actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-cyan-500 beacon-dot';
-    }
-    if (actionVal) {
-      actionVal.innerText = actionStr || '--';
-      actionVal.className = 'text-cyan-700 dark:text-cyan-300 font-bold font-mono';
+    if (!lastRenderedUiKey) {
+      if (actionBadge) {
+        actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-cyan-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
+      }
+      if (actionDot) {
+        actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-cyan-500 beacon-dot';
+      }
+      if (actionVal) {
+        actionVal.innerText = actionStr || '--';
+        actionVal.className = 'text-cyan-700 dark:text-cyan-300 font-bold font-mono';
+      }
     }
 
     const confPill = document.getElementById('posture-confidence-pill');
@@ -512,6 +530,67 @@ document.addEventListener('DOMContentLoaded', () => {
       if (vals[i] != null && vals[i] !== '') return vals[i];
     }
     return null;
+  }
+
+  /**
+   * Stabilizes incoming Action transitions per device IP using a sliding window + temporal debounce.
+   * Eliminates visual flickering from 1-2 transient intermediate packets (100-200ms) during posture changes,
+   * while bypassing lag for first packets, low-frequency senders (<2Hz), and manual device switches.
+   */
+  function stabilizeDeviceAction(devIp, candidateAction, forceBypass = false) {
+    if (!candidateAction) return null;
+    const now = Date.now();
+    let state = actionStabilityStore.get(devIp);
+    if (!state) {
+      state = { confirmedAction: null, history: [] };
+      actionStabilityStore.set(devIp, state);
+    }
+
+    // Immediate render on first packet, manual switch, or after disconnect reset
+    if (forceBypass || !state.confirmedAction) {
+      state.confirmedAction = candidateAction;
+      state.history = [{ action: candidateAction, ts: now }];
+      return candidateAction;
+    }
+
+    // Low-rate device (<2Hz, e.g. 1 packet/sec): bypass multi-frame wait so UI doesn't lag seconds
+    const prevSample = state.history[state.history.length - 1];
+    if (prevSample && (now - prevSample.ts) >= ACTION_LOW_RATE_GAP_MS) {
+      state.confirmedAction = candidateAction;
+      state.history = [{ action: candidateAction, ts: now }];
+      return candidateAction;
+    }
+
+    // Append sample and prune lookback window (max 4 recent frames ~350ms at 10Hz)
+    state.history.push({ action: candidateAction, ts: now });
+    state.history = state.history.filter(item => (now - item.ts) <= ACTION_STABILITY_WINDOW_MS);
+    if (state.history.length > 4) {
+      state.history = state.history.slice(-4);
+    }
+
+    if (candidateAction === state.confirmedAction) {
+      return state.confirmedAction;
+    }
+
+    // Fast Rule 1: 2 consecutive identical samples at the tail (~100ms at 10Hz)
+    const len = state.history.length;
+    const isConsecutiveConfirmed = len >= ACTION_MIN_CONFIRM_COUNT &&
+      state.history[len - 1].action === candidateAction &&
+      state.history[len - 2].action === candidateAction;
+
+    // Fast Rule 2: Majority within the lookback window (>= 2 matches and > 50%)
+    let matchCount = 0;
+    for (let i = 0; i < len; i++) {
+      if (state.history[i].action === candidateAction) matchCount++;
+    }
+    const isMajorityConfirmed = matchCount >= ACTION_MIN_CONFIRM_COUNT && matchCount > (len / 2);
+
+    if (isConsecutiveConfirmed || isMajorityConfirmed) {
+      console.log(`🎯 [Action Stabilized for ${devIp}]: "${state.confirmedAction}" -> "${candidateAction}" (${matchCount}/${len} frames)`);
+      state.confirmedAction = candidateAction;
+    }
+
+    return state.confirmedAction;
   }
 
   // Handle live incoming packets from UURT Device
@@ -580,6 +659,10 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    // Track if UI is recovering from Reconnecting / Disconnected so we restore badge text cleanly
+    const wasDeviceLive = isDeviceLive;
+    const wasReconnecting = isDeviceReconnecting;
+
     // Cancel any pending disconnect countdown and clear reconnecting state!
     clearTimeout(disconnectGraceTimer);
     isDeviceReconnecting = false;
@@ -607,24 +690,37 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const rawActionUpper = rawActionStr.toUpperCase().trim().replace(/[-\s]+/g, '_');
-    const isRecognized = VALID_DEVICE_ACTIONS.includes(rawActionUpper);
 
-    console.log(`⚡ [handleUURTDevicePacket for ${devIp}]: Action = "${rawActionStr}" | Recognized = ${isRecognized} | CPS=${mergedCps} | Dose=${mergedDose}`);
+    // Apply action stabilization filter to eliminate transient intermediate action flickering
+    const stableActionUpper = rawActionUpper
+      ? stabilizeDeviceAction(devIp, rawActionUpper, forceRender || !wasDeviceLive)
+      : '';
+    const effectiveActionUpper = stableActionUpper || rawActionUpper;
+    const isRecognized = VALID_DEVICE_ACTIONS.includes(effectiveActionUpper);
 
     const devPort = pkt.devicePort ? `${pkt.deviceProtocol || 'TCP'} :${pkt.devicePort}` : (pkt.deviceProtocol ? `${pkt.deviceProtocol} :3000` : 'TCP :3000');
 
     // Restore live green / cyan state
-    setConnectedLiveState(isRecognized ? rawActionUpper : (rawActionStr || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort);
+    setConnectedLiveState(isRecognized ? effectiveActionUpper : (effectiveActionUpper || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort);
 
-    // Update Top Metric Cards using merged values (prevents 10Hz IMU packets from resetting 1Hz radiation readings to 0)
+    // Update Top Metric Cards immediately using merged values (no debounce on radiation readings)
     setValText('card-cps-val', mergedCps);
     setValText('card-doserate-val', mergedDose);
     setValText('card-neutron-val', mergedNeutron);
 
     // If packet had no action field at all and we have no prior action, keep current posture cleanly without error overlay
-    if (!rawActionStr) {
+    if (!effectiveActionUpper) {
       return;
     }
+
+    // Skip redundant posture/badge DOM repaints if stabilized action & live state haven't changed
+    const uiStateKey = `${devIp}|${effectiveActionUpper}|${currentLang}`;
+    if (!forceRender && wasDeviceLive && !wasReconnecting && lastRenderedUiKey === uiStateKey) {
+      return;
+    }
+    lastRenderedUiKey = uiStateKey;
+
+    console.log(`⚡ [UI Posture Render for ${devIp}]: Confirmed Action = "${effectiveActionUpper}" (raw="${rawActionUpper}") | Recognized = ${isRecognized} | CPS=${mergedCps} | Dose=${mergedDose}`);
 
     // Case A: Action is VALID (One of SA1..SA6, DA1..DA6, ADJUST, LEAN_*)
     if (isRecognized) {
@@ -643,13 +739,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return 'STANDING';
       }
 
-      const targetPosture = resolvePosture(rawActionUpper);
+      const targetPosture = resolvePosture(effectiveActionUpper);
 
       if (visualizer) {
         visualizer.setPosture(targetPosture);
       }
 
-      triggerPostureChangeUI(targetPosture, 99, rawActionUpper);
+      triggerPostureChangeUI(targetPosture, 99, effectiveActionUpper);
 
       const targetPitch = targetPosture === 'STANDING' ? 2.0 :
                           targetPosture === 'WAIST_BENT_45' ? 45.0 :
@@ -675,8 +771,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // Case B: Action is NOT recognized -> Show Loading Overlay over image
     else {
-      console.warn(`⏳ [Unrecognized Action]: "${rawActionStr}" -> Showing loading overlay`);
-      setPostureLoadingOverlay(true, rawActionStr || '--');
+      console.warn(`⏳ [Unrecognized Action]: "${effectiveActionUpper}" -> Showing loading overlay`);
+      setPostureLoadingOverlay(true, effectiveActionUpper || '--');
 
       const cardName = document.getElementById('current-posture-name');
       if (cardName) cardName.innerText = isKo ? '자세 분석 중...' : 'Analyzing Posture...';
@@ -692,7 +788,7 @@ document.addEventListener('DOMContentLoaded', () => {
         actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 animate-ping';
       }
       if (actionVal) {
-        actionVal.innerText = isKo ? `분석 중... (${rawActionStr || '?'})` : `Analyzing... (${rawActionStr || '?'})`;
+        actionVal.innerText = isKo ? `분석 중... (${effectiveActionUpper || '?'})` : `Analyzing... (${effectiveActionUpper || '?'})`;
         actionVal.className = 'text-amber-600 font-bold font-mono';
       }
 
@@ -1067,6 +1163,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(deviceWatchdogTimer); // Disarm watchdog in manual preset test mode
     clearTimeout(disconnectGraceTimer);
     isDeviceReconnecting = false;
+    lastRenderedUiKey = null;
 
     setStandbyOverlay(false);
     setPostureLoadingOverlay(false);
@@ -1250,7 +1347,9 @@ document.addEventListener('DOMContentLoaded', () => {
     applyTranslations(currentLang);
 
     if (isDeviceLive) {
-      triggerPostureChangeUI(imuEngine.currentPosture || 'STANDING', imuEngine.confidence || 98);
+      lastRenderedUiKey = null;
+      const confirmedAct = selectedDeviceIp && actionStabilityStore.get(selectedDeviceIp)?.confirmedAction;
+      triggerPostureChangeUI(imuEngine.currentPosture || 'STANDING', imuEngine.confidence || 98, confirmedAct || undefined);
       visualizer.setPosture(imuEngine.currentPosture || 'STANDING', true);
     } else if (connector.simPreset && connector.source === 'simulator') {
       window.selectPreset(connector.simPreset);

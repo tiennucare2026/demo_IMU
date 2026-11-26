@@ -63,21 +63,25 @@ class PostureVisualizer {
       if (this.fadeTimeout) clearTimeout(this.fadeTimeout);
 
       if (force) {
+        imgEl.setAttribute('data-active-src', info.image);
         imgEl.src = info.image;
         imgEl.style.opacity = '1';
         imgEl.style.transform = 'scale(1)';
       } else {
-        // Subtle instantaneous cross-fade
-        imgEl.style.opacity = '0.4';
-        imgEl.style.transform = 'scale(0.98)';
-        imgEl.src = info.image;
+        // Fast, fluid transition: zero opacity dip delay + micro-scale bounce
+        const currentSrc = imgEl.getAttribute('data-active-src');
+        if (currentSrc !== info.image) {
+          imgEl.setAttribute('data-active-src', info.image);
+          imgEl.src = info.image;
+          imgEl.style.opacity = '1';
+          imgEl.style.transform = 'scale(0.985)';
 
-        this.fadeTimeout = setTimeout(() => {
-          if (imgEl) {
-            imgEl.style.opacity = '1';
-            imgEl.style.transform = 'scale(1)';
-          }
-        }, 40);
+          this.fadeTimeout = setTimeout(() => {
+            if (imgEl) {
+              imgEl.style.transform = 'scale(1)';
+            }
+          }, 60);
+        }
       }
     }
 
