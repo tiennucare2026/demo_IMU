@@ -127,11 +127,11 @@ class HardwareConnector {
 
     if (!packet) return;
 
-    console.log('⚡ [WS Client Received Packet]:', packet.action, packet.posture);
-
-    // Stop simulator immediately so it never overwrites real device data
-    this.stopSimulator();
-    this.source = 'socket';
+    // Only stop simulator when real device telemetry arrives (not control events like device_list)
+    if (packet.type === 'device_telemetry' || packet.source === 'uurt_socket') {
+      this.stopSimulator();
+      this.source = 'socket';
+    }
 
     if (this.onDataReceived) {
       this.onDataReceived(packet);

@@ -18,7 +18,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Components
   const imuEngine = new IMUEngine();
-  const visualizer = new PostureVisualizer('posture-illustration-img', null, null);
+  const visualizer = new PostureVisualizer('posture-svg-stage', null, null);
+
+  // Show Detail checkbox (default: unchecked -> clean human figure only)
+  const checkPostureDetail = document.getElementById('check-posture-detail');
+  if (checkPostureDetail) {
+    let savedDetail = false;
+    try {
+      savedDetail = localStorage.getItem('imu_show_posture_detail') === 'true';
+    } catch (e) {}
+    checkPostureDetail.checked = savedDetail;
+    visualizer.setShowDetail(savedDetail);
+
+    checkPostureDetail.addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      sound.playClick();
+      visualizer.setShowDetail(enabled);
+      try {
+        localStorage.setItem('imu_show_posture_detail', String(enabled));
+      } catch (err) {}
+    });
+  }
 
   // Telemetry in-memory log for CSV export
   let dataLogHistory = [];
@@ -39,13 +59,12 @@ document.addEventListener('DOMContentLoaded', () => {
   let selectedDeviceIp = null;
   const deviceDataStore = new Map(); // ip -> { packet, lastSeen }
 
-  // Action Stabilization Filter (Sliding Window + Fast Temporal Debounce)
-  // Prevents transient 1-frame glitches from flickering UI, with ultra-responsive ~100ms transition.
-  const ACTION_STABILITY_WINDOW_MS = 350; // Optimized lookback window (~3-4 frames at 10Hz)
-  const ACTION_MIN_CONFIRM_COUNT = 2;     // Fast confirm: 2 consecutive packets (~100ms at 10Hz)
-  const ACTION_LOW_RATE_GAP_MS = 500;     // Low-rate streams (<2Hz) switch directly without lag
-  const actionStabilityStore = new Map(); // ip -> { confirmedAction: string|null, history: Array<{action, ts}> }
+  // Zero-Latency Action State Registry (per device IP)
+  // Smooth 60fps skeletal interpolation in PostureVisualizer naturally absorbs transient glitches
+  // without needing multi-frame debounce delay, delivering instant action response.
+  const actionStabilityStore = new Map(); // ip -> { confirmedAction: string|null, lastTs: number }
   let lastRenderedUiKey = null;           // Tracks last rendered "devIp|actionUpper|lang" to avoid redundant DOM repaints
+  let lastLiveDevPort = null;             // Avoids redundant DOM updates on high-rate streams
 
   // Socket Server Host Tracking & Header Indicator
   const initialHost = window.location.hostname || '127.0.0.1';
@@ -470,9 +489,19 @@ document.addEventListener('DOMContentLoaded', () => {
   window.setIdleState = setDisconnectedState; // backward compatibility
 
   // ================= DEVICE CONNECTED LIVE STATE (RESTORE GREEN/CYAN THEME) ================= //
-  function setConnectedLiveState(actionStr, devIp, devPort) {
+  function setConnectedLiveState(actionStr, devIp, devPort, needsTransition = true) {
+    const portLabel = devPort || 'TCP :3000';
+    // Fast path: already live and not recovering -> skip redundant DOM & Lucide work for minimum latency
+    if (!needsTransition && isDeviceLive) {
+      if (portLabel !== lastLiveDevPort) {
+        lastLiveDevPort = portLabel;
+        setValText('device-port-val', portLabel);
+      }
+      return;
+    }
+
     isDeviceLive = true;
-    const isKo = (currentLang === 'ko');
+    lastLiveDevPort = portLabel;
 
     // 1. Refresh Header Socket IP Indicator
     updateSocketHeaderUI();
@@ -492,7 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ipBox.classList.remove('disconnected', 'reconnecting');
       ipBox.classList.add('connected');
     }
-    setValText('device-port-val', devPort || 'TCP :3000');
+    setValText('device-port-val', portLabel);
 
     // 3. Central Posture Result Header -> Cyan (only set placeholder text if not already rendered live)
     const postureHeaderIcon = document.getElementById('posture-header-icon');
@@ -522,7 +551,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     setStandbyOverlay(false);
-    if (window.lucide) lucide.createIcons();
   }
 
   function firstDefined(...vals) {
@@ -533,64 +561,17 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   /**
-   * Stabilizes incoming Action transitions per device IP using a sliding window + temporal debounce.
-   * Eliminates visual flickering from 1-2 transient intermediate packets (100-200ms) during posture changes,
-   * while bypassing lag for first packets, low-frequency senders (<2Hz), and manual device switches.
+   * Zero-latency Action pass-through per device IP.
+   * Immediately reflects every incoming Action on the very first packet so UI & 2D rig
+   * begin transitioning with minimal possible latency.
    */
-  function stabilizeDeviceAction(devIp, candidateAction, forceBypass = false) {
+  function stabilizeDeviceAction(devIp, candidateAction) {
     if (!candidateAction) return null;
-    const now = Date.now();
-    let state = actionStabilityStore.get(devIp);
-    if (!state) {
-      state = { confirmedAction: null, history: [] };
-      actionStabilityStore.set(devIp, state);
-    }
-
-    // Immediate render on first packet, manual switch, or after disconnect reset
-    if (forceBypass || !state.confirmedAction) {
-      state.confirmedAction = candidateAction;
-      state.history = [{ action: candidateAction, ts: now }];
-      return candidateAction;
-    }
-
-    // Low-rate device (<2Hz, e.g. 1 packet/sec): bypass multi-frame wait so UI doesn't lag seconds
-    const prevSample = state.history[state.history.length - 1];
-    if (prevSample && (now - prevSample.ts) >= ACTION_LOW_RATE_GAP_MS) {
-      state.confirmedAction = candidateAction;
-      state.history = [{ action: candidateAction, ts: now }];
-      return candidateAction;
-    }
-
-    // Append sample and prune lookback window (max 4 recent frames ~350ms at 10Hz)
-    state.history.push({ action: candidateAction, ts: now });
-    state.history = state.history.filter(item => (now - item.ts) <= ACTION_STABILITY_WINDOW_MS);
-    if (state.history.length > 4) {
-      state.history = state.history.slice(-4);
-    }
-
-    if (candidateAction === state.confirmedAction) {
-      return state.confirmedAction;
-    }
-
-    // Fast Rule 1: 2 consecutive identical samples at the tail (~100ms at 10Hz)
-    const len = state.history.length;
-    const isConsecutiveConfirmed = len >= ACTION_MIN_CONFIRM_COUNT &&
-      state.history[len - 1].action === candidateAction &&
-      state.history[len - 2].action === candidateAction;
-
-    // Fast Rule 2: Majority within the lookback window (>= 2 matches and > 50%)
-    let matchCount = 0;
-    for (let i = 0; i < len; i++) {
-      if (state.history[i].action === candidateAction) matchCount++;
-    }
-    const isMajorityConfirmed = matchCount >= ACTION_MIN_CONFIRM_COUNT && matchCount > (len / 2);
-
-    if (isConsecutiveConfirmed || isMajorityConfirmed) {
-      console.log(`🎯 [Action Stabilized for ${devIp}]: "${state.confirmedAction}" -> "${candidateAction}" (${matchCount}/${len} frames)`);
-      state.confirmedAction = candidateAction;
-    }
-
-    return state.confirmedAction;
+    actionStabilityStore.set(devIp, {
+      confirmedAction: candidateAction,
+      lastTs: Date.now()
+    });
+    return candidateAction;
   }
 
   // Handle live incoming packets from UURT Device
@@ -691,17 +672,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const rawActionUpper = rawActionStr.toUpperCase().trim().replace(/[-\s]+/g, '_');
 
-    // Apply action stabilization filter to eliminate transient intermediate action flickering
-    const stableActionUpper = rawActionUpper
-      ? stabilizeDeviceAction(devIp, rawActionUpper, forceRender || !wasDeviceLive)
+    // Immediate zero-latency Action adoption (smooth 2D skeletal interpolation handles transitions fluidly)
+    const effectiveActionUpper = rawActionUpper
+      ? stabilizeDeviceAction(devIp, rawActionUpper)
       : '';
-    const effectiveActionUpper = stableActionUpper || rawActionUpper;
     const isRecognized = VALID_DEVICE_ACTIONS.includes(effectiveActionUpper);
 
     const devPort = pkt.devicePort ? `${pkt.deviceProtocol || 'TCP'} :${pkt.devicePort}` : (pkt.deviceProtocol ? `${pkt.deviceProtocol} :3000` : 'TCP :3000');
 
-    // Restore live green / cyan state
-    setConnectedLiveState(isRecognized ? effectiveActionUpper : (effectiveActionUpper || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort);
+    // Restore live green / cyan state (only touches full DOM when transitioning from disconnected/reconnecting)
+    const needsLiveTransition = !wasDeviceLive || wasReconnecting || forceRender;
+    setConnectedLiveState(isRecognized ? effectiveActionUpper : (effectiveActionUpper || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort, needsLiveTransition);
 
     // Update Top Metric Cards immediately using merged values (no debounce on radiation readings)
     setValText('card-cps-val', mergedCps);
@@ -742,7 +723,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const targetPosture = resolvePosture(effectiveActionUpper);
 
       if (visualizer) {
-        visualizer.setPosture(targetPosture);
+        visualizer.setPosture(targetPosture, false, effectiveActionUpper);
       }
 
       triggerPostureChangeUI(targetPosture, 99, effectiveActionUpper);
@@ -1198,9 +1179,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const mappedAction = actionMap[preset] || 'SA1';
     const isKo = (currentLang === 'ko');
 
-    // 1. Instantly swap visualizer posture with zero latency
+    // 1. Smoothly animate 2D skeletal character to target posture immediately
     if (visualizer) {
-      visualizer.setPosture(posture, true);
+      visualizer.setPosture(posture, false, mappedAction);
     }
 
     // 2. Set UI indicators to Active Blue/Cyan Mode
@@ -1236,9 +1217,11 @@ document.addEventListener('DOMContentLoaded', () => {
       imuEngine.confidence = 98;
     }
 
-    // 4. Update simulator telemetry metrics
+    // 4. Update simulator telemetry metrics (avoid firing raw 4-state tickSimulator which overwrites ADJUST/LEAN_*)
     if (connector) {
-      connector.setSimPreset(preset);
+      connector.stopSimulator();
+      connector.source = 'simulator';
+      connector.simPreset = preset;
       const simCps = preset === 'adjust' ? '42' : (preset === 'full_squat' ? '28' : '15');
       const simDose = preset === 'adjust' ? '0.18' : (preset === 'full_squat' ? '0.12' : '0.08');
       const simNeutron = preset === 'adjust' ? '0.03' : (preset === 'full_squat' ? '0.01' : '0.00');
@@ -1247,8 +1230,6 @@ document.addEventListener('DOMContentLoaded', () => {
       setValText('card-neutron-val', simNeutron);
       setValText('device-port-val', 'Simulator');
     }
-
-    if (window.lucide) lucide.createIcons();
   };
 
   window.cycleNextPreset = function() {
@@ -1350,11 +1331,14 @@ document.addEventListener('DOMContentLoaded', () => {
       lastRenderedUiKey = null;
       const confirmedAct = selectedDeviceIp && actionStabilityStore.get(selectedDeviceIp)?.confirmedAction;
       triggerPostureChangeUI(imuEngine.currentPosture || 'STANDING', imuEngine.confidence || 98, confirmedAct || undefined);
-      visualizer.setPosture(imuEngine.currentPosture || 'STANDING', true);
+      visualizer.setPosture(imuEngine.currentPosture || 'STANDING', false, confirmedAct || undefined);
+      visualizer.setTheme(themeManager.theme);
     } else if (connector.simPreset && connector.source === 'simulator') {
       window.selectPreset(connector.simPreset);
+      visualizer.setTheme(themeManager.theme);
     } else {
       setDisconnectedState();
+      visualizer.setTheme(themeManager.theme);
     }
 
     const isSimHidden = simBody && simBody.classList.contains('hidden');

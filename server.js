@@ -25,6 +25,7 @@ const SOCKET_PORT = parseInt(process.env.SOCKET_PORT, 10) || 3000; // Device Soc
 const WEB_PORT = parseInt(process.env.WEB_PORT, 10) || 3001;       // Web UI Port
 const HOST = process.env.HOST || '0.0.0.0';
 const BASE_DIR = __dirname;
+const DEBUG_SOCKET = process.env.DEBUG_SOCKET === '1'; // Off by default to avoid terminal I/O lag on high-rate streams
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -353,18 +354,17 @@ function broadcastTelemetry(packet) {
       }
     }
   }
-  const cpsLog = packet.cps != null ? packet.cps : '--';
-  const doseLog = packet.doserate != null ? packet.doserate : '--';
-  const neutronLog = packet.neutron != null ? packet.neutron : '--';
-  if (packet.isRecognized) {
-    console.log(`📡 [Socket 3000 Broadcast] Action HỢP LỆ: "${packet.action}" (${packet.posture}) | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
-  } else if (packet.hasAction) {
-    console.log(`📡 [Socket 3000 Broadcast] ⏳ Action CHƯA XÁC ĐỊNH: "${packet.action}" -> Hiện icon loading trên ảnh | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
-  } else {
-    console.log(`📡 [Socket 3000 Broadcast] Telemetry Radiation Only | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (Tới ${recipientCount} client web)`);
-  }
-  if (recipientCount === 0) {
-    console.warn(`⚠️ [CẢNH BÁO]: Chưa có client web nào đang kết nối (recipientCount = 0)! Hãy mở hoặc bấm F5 tải lại trang http://localhost:3000 hoặc http://localhost:3001 trên trình duyệt.`);
+  if (DEBUG_SOCKET) {
+    const cpsLog = packet.cps != null ? packet.cps : '--';
+    const doseLog = packet.doserate != null ? packet.doserate : '--';
+    const neutronLog = packet.neutron != null ? packet.neutron : '--';
+    if (packet.isRecognized) {
+      console.log(`📡 [Socket 3000 Broadcast] Action: "${packet.action}" (${packet.posture}) | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (${recipientCount} web)`);
+    } else if (packet.hasAction) {
+      console.log(`📡 [Socket 3000 Broadcast] Unrecognized: "${packet.action}" | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (${recipientCount} web)`);
+    } else {
+      console.log(`📡 [Socket 3000 Broadcast] Radiation Only | CPS: ${cpsLog} | Dose: ${doseLog} | Neutron: ${neutronLog} (${recipientCount} web)`);
+    }
   }
 }
 
@@ -472,7 +472,7 @@ function handleHttpRequest(req, res) {
 
 // ================= WEBSOCKET HANDLER ATTACHMENT ================= //
 function attachWebSocketServer(httpServer) {
-  const wss = new WebSocket.Server({ server: httpServer });
+  const wss = new WebSocket.Server({ server: httpServer, perMessageDeflate: false });
 
   wss.on('connection', (ws, req) => {
     wsClients.add(ws);
@@ -533,6 +533,7 @@ attachWebSocketServer(httpOn3000);
 // If device connects via WebSocket or HTTP (GET / POST) -> routed to httpOn3000
 // If device connects via raw TCP (ESP32/SIMCom/C++ stream) -> routed to raw TCP parser
 const socketGateway3000 = net.createServer((socket) => {
+  socket.setNoDelay(true);
   const clientAddr = `${socket.remoteAddress}:${socket.remotePort}`;
 
   socket.once('data', (firstChunk) => {
@@ -561,8 +562,10 @@ const socketGateway3000 = net.createServer((socket) => {
 
     function handleIncomingChunk(chunk) {
       const chunkStr = chunk.toString('utf8');
-      const snippet = chunkStr.replace(/[\r\n]+/g, ' ').substring(0, 100).trim();
-      console.log(`📥 [TCP Data từ ${clientAddr}]: ${chunk.length} bytes -> "${snippet}..."`);
+      if (DEBUG_SOCKET) {
+        const snippet = chunkStr.replace(/[\r\n]+/g, ' ').substring(0, 100).trim();
+        console.log(`📥 [TCP Data từ ${clientAddr}]: ${chunk.length} bytes -> "${snippet}..."`);
+      }
 
       buffer += chunkStr;
 
@@ -624,14 +627,16 @@ const socketGateway3000 = net.createServer((socket) => {
     }
 
     function processSingleFrame(frameStr) {
-      const preview = frameStr.substring(0, 80).replace(/[\r\n]+/g, ' ');
-      console.log(`📦 [Xử lý Frame từ ${clientAddr}]: ${frameStr.length} bytes -> "${preview}..."`);
+      if (DEBUG_SOCKET) {
+        const preview = frameStr.substring(0, 80).replace(/[\r\n]+/g, ' ');
+        console.log(`📦 [Xử lý Frame từ ${clientAddr}]: ${frameStr.length} bytes -> "${preview}..."`);
+      }
       const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
       const packet = parseDevicePacket(frameStr, { ip: clientIp, port: socket.remotePort, protocol: 'Raw TCP' });
       if (packet) {
         broadcastTelemetry(packet);
         try { socket.write('+OK\r\n'); } catch (e) {}
-      } else {
+      } else if (DEBUG_SOCKET) {
         console.warn(`⚠️ [Không thể parse frame từ ${clientAddr}]`);
       }
     }
