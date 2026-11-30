@@ -79,51 +79,67 @@ function parseDevicePacket(rawData, clientMeta = {}) {
     }
   }
 
-  // Sanitize common framing errors (smart quotes, duplicate commas, unquoted Action values)
-  let cleanJson = jsonStr
-    .replace(/[“”]/g, '"')
-    .replace(/,\s*,/g, ',')
-    .replace(/,\s*}/g, '}')
-    // Auto-fix unquoted Action if sent like "Action": standing or "Action": waist bent 45
-    .replace(/"Action"\s*:\s*([a-zA-Z0-9_\s]+)(?=[,}])/gi, (m, val) => {
-      const v = val.trim();
-      if (v.startsWith('"') && v.endsWith('"')) return `"Action": ${v}`;
-      return `"Action": "${v}"`;
-    })
-    .trim();
-
-  const lastBrace = cleanJson.lastIndexOf('}');
-  if (lastBrace !== -1) {
-    cleanJson = cleanJson.substring(0, lastBrace + 1);
+  // Fast path: try direct JSON.parse first to avoid scanning large 32KB spectrum strings with regexes
+  let parsed = null;
+  const firstBraceIdx = jsonStr.indexOf('{');
+  const lastBraceIdx = jsonStr.lastIndexOf('}');
+  if (firstBraceIdx !== -1 && lastBraceIdx > firstBraceIdx) {
+    try {
+      parsed = JSON.parse(jsonStr.substring(firstBraceIdx, lastBraceIdx + 1));
+    } catch (fastErr) {
+      parsed = null;
+    }
   }
 
-  let parsed = null;
-  try {
-    parsed = JSON.parse(cleanJson);
-  } catch (e) {
-    // Regex extraction fallback if JSON has unquoted strings or formatting issues
-    parsed = {};
-    const actionMatch = str.match(/"?Action"?\s*:\s*"?([^",}]+)"?/i);
-    if (actionMatch) parsed.Action = actionMatch[1].trim();
+  // Fallback: sanitize malformed JSON or extract fields via regex (also handles frames missing braces)
+  if (!parsed || typeof parsed !== 'object') {
+    let cleanJson = jsonStr
+      .replace(/[“”]/g, '"')
+      .replace(/,\s*,/g, ',')
+      .replace(/,\s*}/g, '}')
+      // Auto-fix unquoted Action if sent like "Action": standing or "Action": waist bent 45
+      .replace(/"Action"\s*:\s*([a-zA-Z0-9_\s]+)(?=[,}])/gi, (m, val) => {
+        const v = val.trim();
+        if (v.startsWith('"') && v.endsWith('"')) return `"Action": ${v}`;
+        return `"Action": "${v}"`;
+      })
+      .trim();
 
-    const cpsMatch = str.match(/"?(?:cps|count_?rate)"?\s*:\s*"?([^",}]+)"?/i);
-    if (cpsMatch) parsed.cps = cpsMatch[1].trim();
+    const lastBrace = cleanJson.lastIndexOf('}');
+    if (lastBrace !== -1) {
+      cleanJson = cleanJson.substring(0, lastBrace + 1);
+    }
 
-    const doseMatch = str.match(/"?(?:doserate|dose_?rate|dose|dr)"?\s*:\s*"?([^",}]+)"?/i);
-    if (doseMatch) parsed.doserate = doseMatch[1].trim();
+    try {
+      parsed = JSON.parse(cleanJson);
+    } catch (e) {
+      // Regex extraction fallback if JSON has unquoted strings or formatting issues
+      parsed = {};
+      const actionMatch = str.match(/"?Action"?\s*:\s*"?([^",}]+)"?/i);
+      if (actionMatch) parsed.Action = actionMatch[1].trim();
 
-    const neutronMatch = str.match(/"?(?:neutron[a-z_]*|nr)"?\s*:\s*"?([^",}]+)"?/i);
-    if (neutronMatch) parsed.neutron = neutronMatch[1].trim();
+      const cpsMatch = str.match(/"?(?:cps|count_?rate)"?\s*:\s*"?([^",}]+)"?/i);
+      if (cpsMatch) parsed.cps = cpsMatch[1].trim();
 
-    const tsMatch = str.match(/"?timestamp"?\s*:\s*(\d+)/i);
-    if (tsMatch) parsed.timestamp = parseInt(tsMatch[1], 10);
+      const doseMatch = str.match(/"?(?:doserate|dose_?rate|dose|dr)"?\s*:\s*"?([^",}]+)"?/i);
+      if (doseMatch) parsed.doserate = doseMatch[1].trim();
+
+      const neutronMatch = str.match(/"?(?:neutron[a-z_]*|nr)"?\s*:\s*"?([^",}]+)"?/i);
+      if (neutronMatch) parsed.neutron = neutronMatch[1].trim();
+
+      const tsMatch = str.match(/"?timestamp"?\s*:\s*(\d+)/i);
+      if (tsMatch) parsed.timestamp = parseInt(tsMatch[1], 10);
+    }
   }
 
   if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length === 0) {
-    // Return raw fallback so web log ALWAYS displays the message
+    // Return raw fallback with full client metadata so multi-device IP routing stays intact
     return {
       type: 'device_telemetry',
       source: 'uurt_socket',
+      deviceIp: clientMeta.ip || null,
+      devicePort: clientMeta.port || null,
+      deviceProtocol: clientMeta.protocol || 'TCP',
       cps: null,
       doserate: null,
       neutron: null,
@@ -314,6 +330,7 @@ try {
 // ================= CENTRAL TELEMETRY BROADCAST ================= //
 const wsClients = new Set();
 const activeTcpSockets = new Map(); // socket -> clientIp
+const lastTelemetryByIp = new Map(); // clientIp -> { packet, receivedAt }
 
 function getConnectedDeviceIps() {
   const ips = [];
@@ -342,6 +359,11 @@ function broadcastDeviceList() {
 }
 
 function broadcastTelemetry(packet) {
+  if (packet && packet.type === 'device_telemetry' && packet.deviceIp) {
+    lastTelemetryByIp.set(packet.deviceIp, { packet, receivedAt: Date.now() });
+  } else if (packet && packet.type === 'device_disconnect' && packet.deviceIp) {
+    lastTelemetryByIp.delete(packet.deviceIp);
+  }
   const json = JSON.stringify(packet);
   let recipientCount = 0;
   for (const client of wsClients) {
@@ -475,6 +497,10 @@ function attachWebSocketServer(httpServer) {
   const wss = new WebSocket.Server({ server: httpServer, perMessageDeflate: false });
 
   wss.on('connection', (ws, req) => {
+    // Disable Nagle's algorithm on WebSocket TCP socket for instant zero-buffering telemetry push
+    if (req.socket && typeof req.socket.setNoDelay === 'function') {
+      req.socket.setNoDelay(true);
+    }
     wsClients.add(ws);
     const clientIp = req.socket.remoteAddress;
 
@@ -498,17 +524,31 @@ function attachWebSocketServer(httpServer) {
       timestamp: Date.now()
     }));
 
+    // Replay latest recent telemetry for active devices so F5 / fresh browser tabs go LIVE immediately
+    const now = Date.now();
+    for (const [devIp, entry] of lastTelemetryByIp.entries()) {
+      const isFresh = (now - entry.receivedAt) < 15000;
+      if (entry && entry.packet && (currentDevices.includes(devIp) || isFresh)) {
+        try { ws.send(JSON.stringify(entry.packet)); } catch (e) {}
+      }
+    }
+
     ws.on('message', (message) => {
       const rawStr = message.toString();
+      // Handle lightweight WebSocket control messages (e.g. ping) without broadcasting as telemetry
+      if (rawStr.length < 64 && rawStr.includes('"ping"')) {
+        try {
+          const cmd = JSON.parse(rawStr);
+          if (cmd && cmd.type === 'ping') {
+            ws.send(JSON.stringify({ type: 'pong', time: Date.now() }));
+            return;
+          }
+        } catch (e) {}
+      }
       const clientIp = (req.socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
       const packet = parseDevicePacket(rawStr, { ip: clientIp, port: req.socket.remotePort, protocol: 'WebSocket' });
       if (packet) {
         broadcastTelemetry(packet);
-      } else {
-        try {
-          const cmd = JSON.parse(rawStr);
-          if (cmd.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-        } catch (e) {}
       }
     });
 
@@ -534,9 +574,17 @@ attachWebSocketServer(httpOn3000);
 // If device connects via raw TCP (ESP32/SIMCom/C++ stream) -> routed to raw TCP parser
 const socketGateway3000 = net.createServer((socket) => {
   socket.setNoDelay(true);
+  socket.setKeepAlive(true, 10000);
   const clientAddr = `${socket.remoteAddress}:${socket.remotePort}`;
 
+  // Guard against socket errors occurring before the first chunk arrives
+  const earlyErrorHandler = (err) => {
+    if (DEBUG_SOCKET) console.warn(`Early TCP socket error (${clientAddr}):`, err.message);
+  };
+  socket.on('error', earlyErrorHandler);
+
   socket.once('data', (firstChunk) => {
+    socket.removeListener('error', earlyErrorHandler);
     const header = firstChunk.toString('utf8');
 
     // Check if client is initiating an HTTP or WebSocket handshake
@@ -648,31 +696,33 @@ const socketGateway3000 = net.createServer((socket) => {
       handleIncomingChunk(chunk);
     });
 
-    socket.on('close', () => {
-      console.log(`⚡ [TCP Device ngắt kết nối Cổng 3000]: ${clientAddr}`);
-      const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
+    let disconnectHandled = false;
+    function handleTcpDisconnect(err) {
+      if (disconnectHandled) return;
+      disconnectHandled = true;
+      if (err) {
+        console.warn(`TCP socket error (${clientAddr}):`, err.message);
+      } else {
+        console.log(`⚡ [TCP Device ngắt kết nối Cổng 3000]: ${clientAddr}`);
+      }
       activeTcpSockets.delete(socket);
+      const stillConnected = getConnectedDeviceIps().includes(clientIp);
       broadcastDeviceList();
-      broadcastTelemetry({
-        type: 'device_disconnect',
-        source: 'uurt_socket',
-        deviceIp: clientIp,
-        timestamp: Date.now()
-      });
-    });
+      // Only notify dashboard of disconnect when NO other active TCP socket remains for this IP
+      if (!stillConnected) {
+        broadcastTelemetry({
+          type: 'device_disconnect',
+          source: 'uurt_socket',
+          deviceIp: clientIp,
+          timestamp: Date.now()
+        });
+      } else if (DEBUG_SOCKET) {
+        console.log(`ℹ️ [Socket phụ đóng từ ${clientIp}] vẫn còn socket khác đang mở -> giữ LIVE`);
+      }
+    }
 
-    socket.on('error', (err) => {
-      console.warn(`TCP socket error (${clientAddr}):`, err.message);
-      const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
-      activeTcpSockets.delete(socket);
-      broadcastDeviceList();
-      broadcastTelemetry({
-        type: 'device_disconnect',
-        source: 'uurt_socket',
-        deviceIp: clientIp,
-        timestamp: Date.now()
-      });
-    });
+    socket.on('close', () => handleTcpDisconnect(null));
+    socket.on('error', (err) => handleTcpDisconnect(err));
   });
 });
 

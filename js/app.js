@@ -50,14 +50,15 @@ document.addEventListener('DOMContentLoaded', () => {
   let deviceWatchdogTimer = null;
   let disconnectGraceTimer = null;
   let unrecognizedLoadingTimer = null;
-  const HEARTBEAT_TIMEOUT_MS = 2500;          // 2.5s without packet -> Enter Reconnecting Loading State
-  const RECONNECT_GRACE_MS = 4000;            // 4s grace period (3-5s) before officially declaring Disconnected
+  const HEARTBEAT_TIMEOUT_MS = 4500;          // 4.5s without packet -> Enter Reconnecting Loading State (safe for 1–4s streams)
+  const RECONNECT_GRACE_MS = 5500;            // 5.5s grace period (10s total) before officially declaring Disconnected
   const UNRECOGNIZED_LOADING_DELAY_MS = 10000; // 10s continuous unrecognized Action / RAW_FRAME before showing Loading overlay
   const DEVICE_EXPIRATION_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes (120,000 ms) inactivity -> purge from live menu
   const DEVICE_CLEANUP_INTERVAL_MS = 5 * 1000;        // Sweep every 5 seconds to refresh expired devices
 
   // Multi-Device Registry & Active Selection State
   let connectedDeviceIps = [];
+  let activeServerDeviceIps = new Set(); // IPs currently holding an open TCP socket on Port 3000
   let selectedDeviceIp = null;
   const deviceDataStore = new Map(); // ip -> { packet, lastSeen }
 
@@ -236,6 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (packet && packet.type === 'device_list') {
       console.log('📋 [Device List from Server]:', packet.devices);
       if (Array.isArray(packet.devices)) {
+        activeServerDeviceIps = new Set(packet.devices);
         packet.devices.forEach(ip => {
           if (!connectedDeviceIps.includes(ip)) {
             connectedDeviceIps.push(ip);
@@ -244,8 +246,13 @@ document.addEventListener('DOMContentLoaded', () => {
             deviceDataStore.set(ip, { packet: null, lastSeen: Date.now() });
           }
         });
-        if (!selectedDeviceIp || !connectedDeviceIps.includes(selectedDeviceIp)) {
-          selectedDeviceIp = connectedDeviceIps.length > 0 ? connectedDeviceIps[0] : null;
+        // If current selection is empty, missing, OR offline while another TCP device is active -> auto-select active device
+        if (
+          !selectedDeviceIp ||
+          !connectedDeviceIps.includes(selectedDeviceIp) ||
+          (!isDeviceLive && !activeServerDeviceIps.has(selectedDeviceIp) && packet.devices.length > 0)
+        ) {
+          selectedDeviceIp = packet.devices.length > 0 ? packet.devices[0] : (connectedDeviceIps[0] || null);
         }
         updateDeviceListUI();
         if (!selectedDeviceIp) {
@@ -259,6 +266,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (packet && packet.type === 'device_disconnect') {
       console.warn('⚡ [Device Disconnected Event from Gateway]:', packet);
       const disconnectedIp = packet.deviceIp;
+      if (disconnectedIp) {
+        activeServerDeviceIps.delete(disconnectedIp);
+      }
       // Note: We do NOT immediately purge the IP from connectedDeviceIps here!
       // The device remains in the dropdown for 2 minutes to allow reconnecting.
       // After 2 minutes of no packets, cleanupExpiredDevices() sweeps and removes it.
@@ -266,10 +276,8 @@ document.addEventListener('DOMContentLoaded', () => {
         clearTimeout(deviceWatchdogTimer);
         clearTimeout(disconnectGraceTimer);
         if (isDeviceLive) {
+          // Note: setReconnectingState() arms disconnectGraceTimer internally (do NOT double-schedule!)
           setReconnectingState();
-          disconnectGraceTimer = setTimeout(() => {
-            setDisconnectedState();
-          }, RECONNECT_GRACE_MS);
         } else {
           setDisconnectedState();
         }
@@ -770,9 +778,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // CRITICAL MULTI-DEVICE FILTER:
-    // Only update main dashboard view if packet is from the selected device IP!
+    // If the currently selected device is OFFLINE (!isDeviceLive) and a live packet arrives from another device,
+    // automatically switch to that live device instead of staying stuck on Disconnected!
     if (!forceRender && devIp !== selectedDeviceIp) {
-      return;
+      if (!isDeviceLive) {
+        console.log(`🔄 [Auto-Switch to Live Device]: Selected "${selectedDeviceIp}" is offline -> Switching to live "${devIp}"`);
+        selectedDeviceIp = devIp;
+        updateDeviceListUI();
+      } else {
+        return;
+      }
     }
 
     // Track if UI is recovering from Reconnecting / Disconnected so we restore badge text cleanly
@@ -783,11 +798,11 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(disconnectGraceTimer);
     isDeviceReconnecting = false;
 
-    // Reset heartbeat timer: if no packet arrives for 2500ms (connection jitter / poor signal),
-    // enter Reconnecting Loading State (3-5s grace window) instead of abruptly disconnecting!
+    // Reset heartbeat timer: if no packet arrives for HEARTBEAT_TIMEOUT_MS,
+    // enter Reconnecting Loading State (grace window) instead of abruptly disconnecting!
     clearTimeout(deviceWatchdogTimer);
     deviceWatchdogTimer = setTimeout(() => {
-      console.warn(`⚠️ [Heartbeat Timeout for ${selectedDeviceIp}]: No device packets for 2.5s -> Entering Reconnecting Loading State`);
+      console.warn(`⚠️ [Heartbeat Timeout for ${selectedDeviceIp}]: No device packets for ${HEARTBEAT_TIMEOUT_MS / 1000}s -> Entering Reconnecting Loading State`);
       setReconnectingState();
     }, HEARTBEAT_TIMEOUT_MS);
 
@@ -897,79 +912,99 @@ document.addEventListener('DOMContentLoaded', () => {
     renderUnrecognizedLoadingUI(effectiveActionUpper);
   }
 
-  // ================= SOCKET REAL-TIME LOG VIEWER ================= //
+  // ================= SOCKET REAL-TIME LOG VIEWER (rAF-BATCHED FOR ZERO MAIN-THREAD LAG) ================= //
   let isLogAutoScroll = true;
   let isLogPaused = false;
   let socketLogCount = 0;
   let lastRawPacket = '';
   const MAX_LOG_LINES = 100;
+  const pendingLogPackets = [];
+  let logFlushRafId = null;
+
+  // Cached hot-path DOM elements for zero-reflow high-rate streaming
+  const cachedLogCountEl = document.getElementById('socket-log-count');
+  const cachedLogTerminalEl = document.getElementById('socket-log-terminal');
+  const cachedLogBodyEl = document.getElementById('socket-log-body');
+
+  function flushSocketLogFrame() {
+    logFlushRafId = null;
+    if (cachedLogCountEl) {
+      const unit = currentLang === 'ko' ? '개' : 'packets';
+      cachedLogCountEl.textContent = `${socketLogCount} ${unit}`;
+    }
+
+    if (pendingLogPackets.length === 0) return;
+    if (!cachedLogTerminalEl || !cachedLogBodyEl || cachedLogBodyEl.classList.contains('hidden')) {
+      pendingLogPackets.length = 0;
+      return;
+    }
+
+    const emptyPlaceholder = document.getElementById('socket-log-empty');
+    if (emptyPlaceholder) emptyPlaceholder.remove();
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < pendingLogPackets.length; i++) {
+      const { num, pkt } = pendingLogPackets[i];
+      let calibPreview = 'None';
+      if (Array.isArray(pkt.calib) && pkt.calib.length >= 3) {
+        calibPreview = `[${pkt.calib[0]}, ${pkt.calib[1]}, ${pkt.calib[2]}]`;
+      }
+
+      const rawStr = pkt.raw || JSON.stringify(pkt);
+      const rawPreview = rawStr.length > 36 ? rawStr.substring(0, 34) + '...' : rawStr;
+
+      const row = document.createElement('div');
+      row.className = 'flex flex-wrap items-center gap-2 py-1.5 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 transition text-xs sm:text-sm font-mono';
+
+      const actDisplay = pkt.action || pkt.posture || '--';
+      const logCps = (pkt.cps != null && pkt.cps !== '') ? pkt.cps : '--';
+      const logDose = (pkt.doserate != null && pkt.doserate !== '') ? pkt.doserate : '--';
+      const logNeutron = (pkt.neutron != null && pkt.neutron !== '') ? pkt.neutron : '--';
+
+      row.innerHTML = `
+        <span class="text-cyan-400 font-bold shrink-0">#${String(num).padStart(3, '0')}</span>
+        <span class="text-slate-400 text-xs shrink-0">${pkt.time || new Date().toLocaleTimeString()}</span>
+        <span class="text-slate-600 shrink-0 select-none">|</span>
+        <span class="text-emerald-400 shrink-0 font-sans text-xs sm:text-sm font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Action: ${actDisplay}</span>
+        <span class="text-slate-600 shrink-0 select-none">|</span>
+        <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">CPS: <b class="${logCps === '--' ? 'text-slate-500' : 'text-amber-400'} font-mono text-sm font-bold">${logCps}</b></span>
+        <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Doserate: <b class="${logDose === '--' ? 'text-slate-500' : 'text-emerald-400'} font-mono text-sm font-bold">${logDose}</b></span>
+        <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Neutron: <b class="${logNeutron === '--' ? 'text-slate-500' : 'text-indigo-400'} font-mono text-sm font-bold">${logNeutron}</b></span>
+        <span class="text-slate-600 shrink-0 select-none">|</span>
+        <span class="text-slate-400 text-xs sm:text-sm font-mono shrink-0">Calib: <span class="text-cyan-300 font-semibold">${calibPreview}</span></span>
+        <span class="text-slate-600 shrink-0 select-none">|</span>
+        <span class="text-slate-400 text-xs sm:text-sm font-mono shrink-0 opacity-85" title="${(pkt.raw || '').replace(/"/g, '&quot;')}">${rawPreview}</span>
+      `;
+      frag.appendChild(row);
+    }
+    pendingLogPackets.length = 0;
+
+    cachedLogTerminalEl.appendChild(frag);
+    while (cachedLogTerminalEl.children.length > MAX_LOG_LINES) {
+      cachedLogTerminalEl.removeChild(cachedLogTerminalEl.firstChild);
+    }
+    if (isLogAutoScroll) {
+      cachedLogTerminalEl.scrollTop = cachedLogTerminalEl.scrollHeight;
+    }
+  }
 
   function appendSocketLog(pkt) {
     if (isLogPaused) return;
 
     socketLogCount++;
-    const countEl = document.getElementById('socket-log-count');
-    if (countEl) {
-      const unit = currentLang === 'ko' ? '개' : 'packets';
-      countEl.innerText = `${socketLogCount} ${unit}`;
-    }
-
-    const terminal = document.getElementById('socket-log-terminal');
-    if (!terminal) return;
-
-    const emptyPlaceholder = document.getElementById('socket-log-empty');
-    if (emptyPlaceholder) {
-      emptyPlaceholder.remove();
-    }
-
     lastRawPacket = pkt.raw || JSON.stringify(pkt);
 
-    // PERFORMANCE OPTIMIZATION:
-    // If the socket log panel is closed/collapsed, skip expensive DOM creation and reflow!
-    const logBody = document.getElementById('socket-log-body');
-    if (!logBody || logBody.classList.contains('hidden')) {
-      return;
+    // Only enqueue DOM row creation if log panel is actually open
+    if (cachedLogBodyEl && !cachedLogBodyEl.classList.contains('hidden')) {
+      pendingLogPackets.push({ num: socketLogCount, pkt });
+      if (pendingLogPackets.length > MAX_LOG_LINES) {
+        pendingLogPackets.shift();
+      }
     }
 
-    let calibPreview = 'None';
-    if (Array.isArray(pkt.calib) && pkt.calib.length >= 3) {
-      calibPreview = `[${pkt.calib[0]}, ${pkt.calib[1]}, ${pkt.calib[2]}]`;
-    }
-
-    const rawStr = pkt.raw || JSON.stringify(pkt);
-    const rawPreview = rawStr.length > 36 ? rawStr.substring(0, 34) + '...' : rawStr;
-
-    const row = document.createElement('div');
-    row.className = 'flex flex-wrap items-center gap-2 py-1.5 px-2.5 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 transition text-xs sm:text-sm font-mono';
-
-    const actDisplay = pkt.action || pkt.posture || '--';
-    const logCps = (pkt.cps != null && pkt.cps !== '') ? pkt.cps : '--';
-    const logDose = (pkt.doserate != null && pkt.doserate !== '') ? pkt.doserate : '--';
-    const logNeutron = (pkt.neutron != null && pkt.neutron !== '') ? pkt.neutron : '--';
-
-    row.innerHTML = `
-      <span class="text-cyan-400 font-bold shrink-0">#${String(socketLogCount).padStart(3, '0')}</span>
-      <span class="text-slate-400 text-xs shrink-0">${pkt.time || new Date().toLocaleTimeString()}</span>
-      <span class="text-slate-600 shrink-0 select-none">|</span>
-      <span class="text-emerald-400 shrink-0 font-sans text-xs sm:text-sm font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Action: ${actDisplay}</span>
-      <span class="text-slate-600 shrink-0 select-none">|</span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">CPS: <b class="${logCps === '--' ? 'text-slate-500' : 'text-amber-400'} font-mono text-sm font-bold">${logCps}</b></span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Doserate: <b class="${logDose === '--' ? 'text-slate-500' : 'text-emerald-400'} font-mono text-sm font-bold">${logDose}</b></span>
-      <span class="text-slate-300 shrink-0 font-sans text-xs sm:text-sm">Neutron: <b class="${logNeutron === '--' ? 'text-slate-500' : 'text-indigo-400'} font-mono text-sm font-bold">${logNeutron}</b></span>
-      <span class="text-slate-600 shrink-0 select-none">|</span>
-      <span class="text-slate-400 text-xs sm:text-sm font-mono shrink-0">Calib: <span class="text-cyan-300 font-semibold">${calibPreview}</span></span>
-      <span class="text-slate-600 shrink-0 select-none">|</span>
-      <span class="text-slate-400 text-xs sm:text-sm font-mono shrink-0 opacity-85" title="${(pkt.raw || '').replace(/"/g, '&quot;')}">${rawPreview}</span>
-    `;
-
-    terminal.appendChild(row);
-
-    while (terminal.children.length > MAX_LOG_LINES) {
-      terminal.removeChild(terminal.firstChild);
-    }
-
-    if (isLogAutoScroll) {
-      terminal.scrollTop = terminal.scrollHeight;
+    // Batch DOM writes to next animation frame (prevents reflow stalls on 10–100Hz streams)
+    if (!logFlushRafId) {
+      logFlushRafId = requestAnimationFrame(flushSocketLogFrame);
     }
   }
 
@@ -1059,6 +1094,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnClearLog = document.getElementById('btn-clear-socket-log');
   if (btnClearLog) {
     btnClearLog.addEventListener('click', () => {
+      pendingLogPackets.length = 0;
       const terminal = document.getElementById('socket-log-terminal');
       if (terminal) {
         const isKo = (currentLang === 'ko');
@@ -1205,8 +1241,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function setValText(id, text) {
-    const el = document.getElementById(id);
-    if (el) el.innerText = text;
+    if (!setValText._cache) setValText._cache = new Map();
+    const str = String(text);
+    let el = setValText._cache.get(id);
+    if (el === undefined) {
+      el = document.getElementById(id) || null;
+      setValText._cache.set(id, el);
+    }
+    if (el && el.textContent !== str) {
+      el.textContent = str;
+    }
   }
 
   function triggerPostureChangeUI(posture, conf, actionStr) {
