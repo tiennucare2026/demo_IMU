@@ -49,8 +49,10 @@ document.addEventListener('DOMContentLoaded', () => {
   let isDeviceReconnecting = false;
   let deviceWatchdogTimer = null;
   let disconnectGraceTimer = null;
-  const HEARTBEAT_TIMEOUT_MS = 2500; // 2.5s without packet -> Enter Reconnecting Loading State
-  const RECONNECT_GRACE_MS = 4000;   // 4s grace period (3-5s) before officially declaring Disconnected
+  let unrecognizedLoadingTimer = null;
+  const HEARTBEAT_TIMEOUT_MS = 2500;          // 2.5s without packet -> Enter Reconnecting Loading State
+  const RECONNECT_GRACE_MS = 4000;            // 4s grace period (3-5s) before officially declaring Disconnected
+  const UNRECOGNIZED_LOADING_DELAY_MS = 10000; // 10s continuous unrecognized Action / RAW_FRAME before showing Loading overlay
   const DEVICE_EXPIRATION_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes (120,000 ms) inactivity -> purge from live menu
   const DEVICE_CLEANUP_INTERVAL_MS = 5 * 1000;        // Sweep every 5 seconds to refresh expired devices
 
@@ -62,9 +64,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Zero-Latency Action State Registry (per device IP)
   // Smooth 60fps skeletal interpolation in PostureVisualizer naturally absorbs transient glitches
   // without needing multi-frame debounce delay, delivering instant action response.
-  const actionStabilityStore = new Map(); // ip -> { confirmedAction: string|null, lastTs: number }
-  let lastRenderedUiKey = null;           // Tracks last rendered "devIp|actionUpper|lang" to avoid redundant DOM repaints
-  let lastLiveDevPort = null;             // Avoids redundant DOM updates on high-rate streams
+  const actionStabilityStore = new Map();    // ip -> { confirmedAction: string|null, lastTs: number }
+  const lastValidActionStore = new Map();    // ip -> last recognized Action string (e.g. 'SA1')
+  const unrecognizedActionStore = new Map(); // ip -> { startedAt: number, lastAction: string }
+  let lastRenderedUiKey = null;              // Tracks last rendered UI state to avoid redundant DOM repaints
+  let lastLiveDevPort = null;                // Avoids redundant DOM updates on high-rate streams
 
   // Socket Server Host Tracking & Header Indicator
   const initialHost = window.location.hostname || '127.0.0.1';
@@ -160,6 +164,8 @@ document.addEventListener('DOMContentLoaded', () => {
         console.warn(`🗑️ [Device Expired]: Device IP "${ip}" inactive for ${Math.round(inactiveDuration / 1000)}s (>2m). Cleared from live dropdown.`);
         deviceDataStore.delete(ip);
         actionStabilityStore.delete(ip);
+        lastValidActionStore.delete(ip);
+        unrecognizedActionStore.delete(ip);
         listChanged = true;
       } else {
         remainingIps.push(ip);
@@ -200,6 +206,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const newIp = e.target.value;
       if (!newIp || newIp === selectedDeviceIp) return;
       console.log(`🔄 [Device Switch]: User selected device IP: ${newIp}`);
+      clearTimeout(unrecognizedLoadingTimer);
+      unrecognizedLoadingTimer = null;
       selectedDeviceIp = newIp;
 
       // Immediately render cached data of this device if available
@@ -299,17 +307,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // 12 Valid Recognized Actions from IMU_Research.pptx (Slide 6 & Slide 7)
+  // Valid Recognized Actions from IMU_Research.pptx (Slide 6 & Slide 7)
   const VALID_DEVICE_ACTIONS = [
     'SA1', 'SA2', 'SA3', 'SA4', 'SA5', 'SA6',
     'DA1', 'DA2', 'DA3', 'DA4', 'DA5', 'DA6',
-    'ADJUST',
     'LEAN_LEFT',
     'LEAN_RIGHT',
     'LEAN_BACK',
     'LEAN_BACK_LEFT',
     'LEAN_BACK_RIGHT'
   ];
+
+  // Transitional / intermediate device actions that indicate posture is changing -> ignored on 2D visualizer
+  const IGNORED_TRANSITION_ACTIONS = ['ADJUST'];
 
   // Helper to show/hide loading spinner overlay on top of posture image
   function setPostureLoadingOverlay(show, actionStr) {
@@ -400,13 +410,19 @@ document.addEventListener('DOMContentLoaded', () => {
   function setDisconnectedState() {
     clearTimeout(deviceWatchdogTimer);
     clearTimeout(disconnectGraceTimer);
+    clearTimeout(unrecognizedLoadingTimer);
+    unrecognizedLoadingTimer = null;
     isDeviceLive = false;
     isDeviceReconnecting = false;
     lastRenderedUiKey = null;
     if (selectedDeviceIp) {
       actionStabilityStore.delete(selectedDeviceIp);
+      lastValidActionStore.delete(selectedDeviceIp);
+      unrecognizedActionStore.delete(selectedDeviceIp);
     } else {
       actionStabilityStore.clear();
+      lastValidActionStore.clear();
+      unrecognizedActionStore.clear();
     }
     const isKo = (currentLang === 'ko');
 
@@ -574,12 +590,86 @@ document.addEventListener('DOMContentLoaded', () => {
     return candidateAction;
   }
 
+  function resolvePostureFromAction(act) {
+    const a = String(act || '').toUpperCase().trim().replace(/[-\s]+/g, '_');
+    if (a === 'ADJUST' || a === 'WALKING') return 'ADJUST';
+    if (a === 'LEAN_LEFT' || a === 'LEAN_BACK_LEFT') return 'LEAN_LEFT';
+    if (a === 'LEAN_RIGHT' || a === 'LEAN_BACK_RIGHT') return 'LEAN_RIGHT';
+    if (a === 'LEAN_BACK') return 'LEAN_BACK';
+    if (['SA1', 'SA2', 'DA1', 'DA4', 'STANDING'].includes(a)) return 'STANDING';
+    if (['SA3', 'DA2', 'DA5', 'WAIST_BENT_45'].includes(a)) return 'WAIST_BENT_45';
+    if (['SA4', 'WAIST_BENT_90'].includes(a)) return 'WAIST_BENT_90';
+    if (['SA5', 'SA6', 'DA3', 'DA6', 'FULL_SQUAT'].includes(a)) return 'FULL_SQUAT';
+    return 'STANDING';
+  }
+
+  function renderRecognizedPostureUI(actionUpper, pkt = null) {
+    setPostureLoadingOverlay(false);
+
+    const targetPosture = resolvePostureFromAction(actionUpper);
+
+    if (visualizer) {
+      visualizer.setPosture(targetPosture, false, actionUpper);
+    }
+
+    triggerPostureChangeUI(targetPosture, 99, actionUpper);
+
+    const targetPitch = targetPosture === 'STANDING' ? 2.0 :
+                        targetPosture === 'WAIST_BENT_45' ? 45.0 :
+                        targetPosture === 'WAIST_BENT_90' ? 88.0 :
+                        targetPosture === 'LEAN_BACK' ? -45.0 :
+                        targetPosture === 'ADJUST' ? 5.0 : 20.0;
+    const targetRoll = targetPosture === 'LEAN_LEFT' ? -35.0 :
+                       targetPosture === 'LEAN_RIGHT' ? 35.0 : 0.0;
+
+    if (imuEngine) {
+      imuEngine.filtered.pitch = targetPitch;
+      imuEngine.filtered.roll = targetRoll;
+      imuEngine.currentPosture = targetPosture;
+      imuEngine.confidence = 99;
+    }
+
+    const currentPitch = (pkt && pkt.pitch != null) ? Number(pkt.pitch) : targetPitch;
+    const currentRoll = (pkt && pkt.roll != null) ? Number(pkt.roll) : targetRoll;
+
+    setValText('val-pitch', currentPitch.toFixed(1) + '°');
+    setValText('val-roll', currentRoll.toFixed(1) + '°');
+    setValText('posture-confidence', '99%');
+  }
+
+  function renderUnrecognizedLoadingUI(actionUpper) {
+    const isKo = (currentLang === 'ko');
+    setPostureLoadingOverlay(true, actionUpper || '--');
+
+    const cardName = document.getElementById('current-posture-name');
+    if (cardName) cardName.innerText = isKo ? '자세 분석 중...' : 'Analyzing Posture...';
+
+    const actionBadge = document.getElementById('device-action-badge');
+    const actionDot = document.getElementById('device-action-dot');
+    const actionVal = document.getElementById('device-action-val');
+
+    if (actionBadge) {
+      actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
+    }
+    if (actionDot) {
+      actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 animate-ping';
+    }
+    if (actionVal) {
+      actionVal.innerText = isKo ? `분석 중... (${actionUpper || '?'})` : `Analyzing... (${actionUpper || '?'})`;
+      actionVal.className = 'text-amber-600 font-bold font-mono';
+    }
+
+    setValText('posture-confidence', '--%');
+    updateActivePresetButton('');
+  }
+
   // Handle live incoming packets from UURT Device
   function handleUURTDevicePacket(pkt, forceRender = false) {
     if (connector) {
       connector.stopSimulator();
     }
 
+    const now = Date.now();
     const isKo = (currentLang === 'ko');
     const devIp = pkt.deviceIp || (pkt.source === 'simulator' ? (isKo ? '내부 시뮬레이터' : 'Internal Simulator') : '127.0.0.1');
 
@@ -597,19 +687,36 @@ document.addEventListener('DOMContentLoaded', () => {
     const mergedNeutron = pktNeutron != null ? String(pktNeutron).trim() : (prevEntry.neutron != null ? prevEntry.neutron : '0.00');
     const mergedCalib = pktCalib || prevEntry.calib || [0, 9.81, 0];
 
+    // Detect transitional ADJUST action early so it never overwrites cached posture/action
+    let incomingPktAction = '';
+    if (pkt && typeof pkt === 'object') {
+      const actKey = Object.keys(pkt).find(k => /^action$/i.test(k));
+      if (actKey && pkt[actKey] != null) {
+        incomingPktAction = String(pkt[actKey]).trim();
+      } else if (pkt.posture && pkt.posture !== 'unknown') {
+        incomingPktAction = String(pkt.posture).trim();
+      }
+    }
+    const incomingActionUpper = incomingPktAction.toUpperCase().trim().replace(/[-\s]+/g, '_');
+    const isIgnoredTransition = IGNORED_TRANSITION_ACTIONS.includes(incomingActionUpper);
+
     const mergedPacket = Object.assign({}, prevEntry.packet || {}, pkt, {
       cps: mergedCps,
       doserate: mergedDose,
       neutron: mergedNeutron,
       calib: mergedCalib,
-      action: pkt.action || (prevEntry.packet && prevEntry.packet.action) || null,
-      posture: pkt.posture || (prevEntry.packet && prevEntry.packet.posture) || null
+      action: isIgnoredTransition
+        ? ((prevEntry.packet && prevEntry.packet.action) || null)
+        : (pkt.action || (prevEntry.packet && prevEntry.packet.action) || null),
+      posture: isIgnoredTransition
+        ? ((prevEntry.packet && prevEntry.packet.posture) || null)
+        : (pkt.posture || (prevEntry.packet && prevEntry.packet.posture) || null)
     });
 
     // Always cache merged state per device IP
     deviceDataStore.set(devIp, {
       packet: mergedPacket,
-      lastSeen: Date.now(),
+      lastSeen: now,
       cps: mergedCps,
       doserate: mergedDose,
       neutron: mergedNeutron,
@@ -634,6 +741,34 @@ document.addEventListener('DOMContentLoaded', () => {
     // Always log raw packet in real-time terminal log viewer (using original pkt so missing fields show '--' instead of fake '0')
     appendSocketLog(pkt);
 
+    // Extract Action from current packet (or fallback to previously merged action for radiation-only frames)
+    let rawActionStr = isIgnoredTransition ? '' : incomingPktAction;
+    if (!isIgnoredTransition && !rawActionStr && mergedPacket.action && mergedPacket.action !== 'RAW_FRAME') {
+      rawActionStr = String(mergedPacket.action).trim();
+    }
+
+    const rawActionUpper = rawActionStr.toUpperCase().trim().replace(/[-\s]+/g, '_');
+    const effectiveActionUpper = rawActionUpper
+      ? stabilizeDeviceAction(devIp, rawActionUpper)
+      : '';
+    const isRecognized = VALID_DEVICE_ACTIONS.includes(effectiveActionUpper);
+
+    // Track per-device valid action & 10-second unrecognized streak EVEN for background devices
+    // Note: IGNORED_TRANSITION_ACTIONS (ADJUST) are skipped here — they neither change posture nor trigger loading
+    if (!isIgnoredTransition && effectiveActionUpper) {
+      if (isRecognized) {
+        lastValidActionStore.set(devIp, effectiveActionUpper);
+        unrecognizedActionStore.delete(devIp);
+      } else {
+        const existingStreak = unrecognizedActionStore.get(devIp);
+        if (!existingStreak) {
+          unrecognizedActionStore.set(devIp, { startedAt: now, lastAction: effectiveActionUpper });
+        } else {
+          existingStreak.lastAction = effectiveActionUpper;
+        }
+      }
+    }
+
     // CRITICAL MULTI-DEVICE FILTER:
     // Only update main dashboard view if packet is from the selected device IP!
     if (!forceRender && devIp !== selectedDeviceIp) {
@@ -656,33 +791,41 @@ document.addEventListener('DOMContentLoaded', () => {
       setReconnectingState();
     }, HEARTBEAT_TIMEOUT_MS);
 
-    let rawActionStr = '';
-    if (pkt && typeof pkt === 'object') {
-      const actKey = Object.keys(pkt).find(k => /^action$/i.test(k));
-      if (actKey && pkt[actKey] != null) {
-        rawActionStr = String(pkt[actKey]).trim();
-      } else if (pkt.posture && pkt.posture !== 'unknown') {
-        rawActionStr = String(pkt.posture).trim();
-      }
-    }
-    // Fallback to previously known action if this packet is radiation-only (no Action field)
-    if (!rawActionStr && mergedPacket.action && mergedPacket.action !== 'RAW_FRAME') {
-      rawActionStr = String(mergedPacket.action).trim();
-    }
-
-    const rawActionUpper = rawActionStr.toUpperCase().trim().replace(/[-\s]+/g, '_');
-
-    // Immediate zero-latency Action adoption (smooth 2D skeletal interpolation handles transitions fluidly)
-    const effectiveActionUpper = rawActionUpper
-      ? stabilizeDeviceAction(devIp, rawActionUpper)
-      : '';
-    const isRecognized = VALID_DEVICE_ACTIONS.includes(effectiveActionUpper);
-
     const devPort = pkt.devicePort ? `${pkt.deviceProtocol || 'TCP'} :${pkt.devicePort}` : (pkt.deviceProtocol ? `${pkt.deviceProtocol} :3000` : 'TCP :3000');
+    const lastValidAction = lastValidActionStore.get(devIp) || null;
+    const streak = unrecognizedActionStore.get(devIp) || null;
+
+    // If packet is a transitional ADJUST action: keep live connection + update radiation metrics,
+    // ignore completely on 2D visualizer (hold last valid posture, never trigger loading overlay).
+    if (isIgnoredTransition) {
+      const needsLiveTransition = !wasDeviceLive || wasReconnecting || forceRender;
+      setConnectedLiveState(lastValidAction || 'LIVE', devIp, devPort, needsLiveTransition);
+      setValText('card-cps-val', mergedCps);
+      setValText('card-doserate-val', mergedDose);
+      setValText('card-neutron-val', mergedNeutron);
+
+      if (needsLiveTransition && lastValidAction) {
+        lastRenderedUiKey = `${devIp}|VALID:${lastValidAction}|${currentLang}`;
+        renderRecognizedPostureUI(lastValidAction, null);
+      }
+      return;
+    }
+
+    // Determine whether an unrecognized Action / RAW_FRAME should be suppressed (< 10s while a prior valid posture exists)
+    const isSuppressedUnrecognized = Boolean(
+      effectiveActionUpper &&
+      !isRecognized &&
+      lastValidAction &&
+      streak &&
+      (now - streak.startedAt) < UNRECOGNIZED_LOADING_DELAY_MS
+    );
 
     // Restore live green / cyan state (only touches full DOM when transitioning from disconnected/reconnecting)
     const needsLiveTransition = !wasDeviceLive || wasReconnecting || forceRender;
-    setConnectedLiveState(isRecognized ? effectiveActionUpper : (effectiveActionUpper || (isDeviceLive ? 'LIVE' : '--')), devIp, devPort, needsLiveTransition);
+    const badgeFallbackAction = isRecognized
+      ? effectiveActionUpper
+      : (isSuppressedUnrecognized ? lastValidAction : (effectiveActionUpper || (isDeviceLive ? 'LIVE' : '--')));
+    setConnectedLiveState(badgeFallbackAction, devIp, devPort, needsLiveTransition);
 
     // Update Top Metric Cards immediately using merged values (no debounce on radiation readings)
     setValText('card-cps-val', mergedCps);
@@ -694,88 +837,64 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Skip redundant posture/badge DOM repaints if stabilized action & live state haven't changed
-    const uiStateKey = `${devIp}|${effectiveActionUpper}|${currentLang}`;
-    if (!forceRender && wasDeviceLive && !wasReconnecting && lastRenderedUiKey === uiStateKey) {
-      return;
-    }
-    lastRenderedUiKey = uiStateKey;
-
-    console.log(`⚡ [UI Posture Render for ${devIp}]: Confirmed Action = "${effectiveActionUpper}" (raw="${rawActionUpper}") | Recognized = ${isRecognized} | CPS=${mergedCps} | Dose=${mergedDose}`);
-
     // Case A: Action is VALID (One of SA1..SA6, DA1..DA6, ADJUST, LEAN_*)
     if (isRecognized) {
-      setPostureLoadingOverlay(false);
+      clearTimeout(unrecognizedLoadingTimer);
+      unrecognizedLoadingTimer = null;
 
-      function resolvePosture(act) {
-        const a = String(act || '').toUpperCase().trim().replace(/[-\s]+/g, '_');
-        if (a === 'ADJUST' || a === 'WALKING') return 'ADJUST';
-        if (a === 'LEAN_LEFT' || a === 'LEAN_BACK_LEFT') return 'LEAN_LEFT';
-        if (a === 'LEAN_RIGHT' || a === 'LEAN_BACK_RIGHT') return 'LEAN_RIGHT';
-        if (a === 'LEAN_BACK') return 'LEAN_BACK';
-        if (['SA1', 'SA2', 'DA1', 'DA4', 'STANDING'].includes(a)) return 'STANDING';
-        if (['SA3', 'DA2', 'DA5', 'WAIST_BENT_45'].includes(a)) return 'WAIST_BENT_45';
-        if (['SA4', 'WAIST_BENT_90'].includes(a)) return 'WAIST_BENT_90';
-        if (['SA5', 'SA6', 'DA3', 'DA6', 'FULL_SQUAT'].includes(a)) return 'FULL_SQUAT';
-        return 'STANDING';
+      const uiStateKey = `${devIp}|VALID:${effectiveActionUpper}|${currentLang}`;
+      if (!forceRender && wasDeviceLive && !wasReconnecting && lastRenderedUiKey === uiStateKey) {
+        return;
       }
+      lastRenderedUiKey = uiStateKey;
 
-      const targetPosture = resolvePosture(effectiveActionUpper);
-
-      if (visualizer) {
-        visualizer.setPosture(targetPosture, false, effectiveActionUpper);
-      }
-
-      triggerPostureChangeUI(targetPosture, 99, effectiveActionUpper);
-
-      const targetPitch = targetPosture === 'STANDING' ? 2.0 :
-                          targetPosture === 'WAIST_BENT_45' ? 45.0 :
-                          targetPosture === 'WAIST_BENT_90' ? 88.0 :
-                          targetPosture === 'LEAN_BACK' ? -45.0 :
-                          targetPosture === 'ADJUST' ? 5.0 : 20.0;
-      const targetRoll = targetPosture === 'LEAN_LEFT' ? -35.0 :
-                         targetPosture === 'LEAN_RIGHT' ? 35.0 : 0.0;
-
-      if (imuEngine) {
-        imuEngine.filtered.pitch = targetPitch;
-        imuEngine.filtered.roll = targetRoll;
-        imuEngine.currentPosture = targetPosture;
-        imuEngine.confidence = 99;
-      }
-
-      const currentPitch = (pkt.pitch != null) ? Number(pkt.pitch) : targetPitch;
-      const currentRoll = (pkt.roll != null) ? Number(pkt.roll) : targetRoll;
-
-      setValText('val-pitch', currentPitch.toFixed(1) + '°');
-      setValText('val-roll', currentRoll.toFixed(1) + '°');
-      setValText('posture-confidence', '99%');
+      console.log(`⚡ [UI Posture Render for ${devIp}]: Confirmed Action = "${effectiveActionUpper}" (raw="${rawActionUpper}") | Recognized = true | CPS=${mergedCps} | Dose=${mergedDose}`);
+      renderRecognizedPostureUI(effectiveActionUpper, pkt);
+      return;
     }
-    // Case B: Action is NOT recognized -> Show Loading Overlay over image
-    else {
-      console.warn(`⏳ [Unrecognized Action]: "${effectiveActionUpper}" -> Showing loading overlay`);
-      setPostureLoadingOverlay(true, effectiveActionUpper || '--');
 
-      const cardName = document.getElementById('current-posture-name');
-      if (cardName) cardName.innerText = isKo ? '자세 분석 중...' : 'Analyzing Posture...';
+    // Case B: Action is NOT recognized (unknown / RAW_FRAME)
+    // Subcase B1: Device already had a valid posture & unrecognized streak < 10s -> Suppress loading overlay to prevent flicker!
+    if (isSuppressedUnrecognized) {
+      const remainingMs = Math.max(0, UNRECOGNIZED_LOADING_DELAY_MS - (now - streak.startedAt));
 
-      const actionBadge = document.getElementById('device-action-badge');
-      const actionDot = document.getElementById('device-action-dot');
-      const actionVal = document.getElementById('device-action-val');
-
-      if (actionBadge) {
-        actionBadge.className = 'px-3 py-1 rounded-full font-mono text-xs sm:text-sm font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/40 flex items-center gap-2 shadow-sm transition-all duration-300';
+      // Schedule automatic transition to Loading Overlay if streak reaches 10s continuously while still live
+      if (!unrecognizedLoadingTimer) {
+        unrecognizedLoadingTimer = setTimeout(() => {
+          unrecognizedLoadingTimer = null;
+          if (!isDeviceLive || isDeviceReconnecting || devIp !== selectedDeviceIp) return;
+          const activeStreak = unrecognizedActionStore.get(devIp);
+          if (!activeStreak) return;
+          if (Date.now() - activeStreak.startedAt >= UNRECOGNIZED_LOADING_DELAY_MS - 50) {
+            const act = activeStreak.lastAction || '--';
+            lastRenderedUiKey = `${devIp}|LOADING:${act}|${currentLang}`;
+            console.warn(`⏳ [Unrecognized Action >= 10s]: "${act}" -> Showing loading overlay`);
+            renderUnrecognizedLoadingUI(act);
+          }
+        }, remainingMs);
       }
-      if (actionDot) {
-        actionDot.className = 'w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 animate-ping';
-      }
-      if (actionVal) {
-        actionVal.innerText = isKo ? `분석 중... (${effectiveActionUpper || '?'})` : `Analyzing... (${effectiveActionUpper || '?'})`;
-        actionVal.className = 'text-amber-600 font-bold font-mono';
-      }
 
-      setValText('posture-confidence', '--%');
-      updateActivePresetButton('');
+      // Keep displaying the last valid posture cleanly (restore it if recovering from Reconnecting or device switch)
+      const validUiKey = `${devIp}|VALID:${lastValidAction}|${currentLang}`;
+      if (needsLiveTransition || lastRenderedUiKey !== validUiKey) {
+        lastRenderedUiKey = validUiKey;
+        renderRecognizedPostureUI(lastValidAction, null);
+      }
+      return;
     }
+
+    // Subcase B2: Either first connection (no prior valid posture) OR unrecognized streak persisted >= 10s -> Show Loading Overlay
+    clearTimeout(unrecognizedLoadingTimer);
+    unrecognizedLoadingTimer = null;
+
+    const loadingUiKey = `${devIp}|LOADING:${effectiveActionUpper}|${currentLang}`;
+    if (!forceRender && wasDeviceLive && !wasReconnecting && lastRenderedUiKey === loadingUiKey) {
+      return;
+    }
+    lastRenderedUiKey = loadingUiKey;
+
+    console.warn(`⏳ [Unrecognized Action]: "${effectiveActionUpper}" (elapsed=${streak ? (now - streak.startedAt) : 0}ms) -> Showing loading overlay`);
+    renderUnrecognizedLoadingUI(effectiveActionUpper);
   }
 
   // ================= SOCKET REAL-TIME LOG VIEWER ================= //
@@ -1136,15 +1255,20 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // 5. Preset Simulation & Auto-Demo Controller
-  const PRESET_ORDER = ['standing', 'waist_bent_45', 'waist_bent_90', 'full_squat', 'adjust', 'lean_left', 'lean_right', 'lean_back'];
+  const PRESET_ORDER = ['standing', 'waist_bent_45', 'waist_bent_90', 'full_squat', 'lean_left', 'lean_right', 'lean_back'];
   let autoDemoTimer = null;
 
   window.selectPreset = function(preset) {
     if (sound) sound.playClick();
     clearTimeout(deviceWatchdogTimer); // Disarm watchdog in manual preset test mode
     clearTimeout(disconnectGraceTimer);
+    clearTimeout(unrecognizedLoadingTimer);
+    unrecognizedLoadingTimer = null;
     isDeviceReconnecting = false;
     lastRenderedUiKey = null;
+    if (selectedDeviceIp) {
+      unrecognizedActionStore.delete(selectedDeviceIp);
+    }
 
     setStandbyOverlay(false);
     setPostureLoadingOverlay(false);
@@ -1329,9 +1453,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (isDeviceLive) {
       lastRenderedUiKey = null;
-      const confirmedAct = selectedDeviceIp && actionStabilityStore.get(selectedDeviceIp)?.confirmedAction;
-      triggerPostureChangeUI(imuEngine.currentPosture || 'STANDING', imuEngine.confidence || 98, confirmedAct || undefined);
-      visualizer.setPosture(imuEngine.currentPosture || 'STANDING', false, confirmedAct || undefined);
+      const overlayEl = document.getElementById('posture-loading-overlay');
+      const isLoadingVisible = overlayEl && !overlayEl.classList.contains('hidden');
+      const activeStreak = selectedDeviceIp && unrecognizedActionStore.get(selectedDeviceIp);
+      if (isLoadingVisible && activeStreak) {
+        renderUnrecognizedLoadingUI(activeStreak.lastAction);
+      } else {
+        const displayAct = (selectedDeviceIp && lastValidActionStore.get(selectedDeviceIp)) ||
+                           (selectedDeviceIp && actionStabilityStore.get(selectedDeviceIp)?.confirmedAction);
+        triggerPostureChangeUI(imuEngine.currentPosture || 'STANDING', imuEngine.confidence || 98, displayAct || undefined);
+        visualizer.setPosture(imuEngine.currentPosture || 'STANDING', false, displayAct || undefined);
+      }
       visualizer.setTheme(themeManager.theme);
     } else if (connector.simPreset && connector.source === 'simulator') {
       window.selectPreset(connector.simPreset);

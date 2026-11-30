@@ -177,10 +177,10 @@ function parseDevicePacket(rawData, clientMeta = {}) {
   }
 
   if (isRecognized) {
-    // 0. Dynamic Motion / Adjusting (Đang di chuyển)
+    // 0. Transitional Action (ADJUST): indicates posture is changing -> do not map to a 2D posture
     if (rawActionUpper === 'ADJUST' || rawActionUpper === 'WALKING') {
-      postureKey = 'adjust';
-      targetPitch = 5.0;
+      postureKey = null;
+      targetPitch = 0.0;
       targetRoll = 0.0;
     }
     // 1. Lean Left (Nghiêng bên trái - LEAN_LEFT)
