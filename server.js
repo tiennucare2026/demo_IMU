@@ -159,9 +159,9 @@ function parseDevicePacket(rawData, clientMeta = {}) {
   // Recognized subject actions:
   // - SA1 to SA6, DA1 to DA6 (IMU_Research.pptx Slide 6 & 7)
   // - ADJUST (Moving / gait)
-  // - LEAN_BACK_LEFT (Nghiêng trái)
-  // - LEAN_BACK_RIGHT (Nghiêng phải)
-  // - LEAN_BACK (Ngã về phía sau)
+  // - LEAN_BACK_LEFT (Leaning left)
+  // - LEAN_BACK_RIGHT (Leaning right)
+  // - LEAN_BACK (Leaning backwards)
   const VALID_DEVICE_ACTIONS = [
     'SA1', 'SA2', 'SA3', 'SA4', 'SA5', 'SA6',
     'DA1', 'DA2', 'DA3', 'DA4', 'DA5', 'DA6',
@@ -199,19 +199,19 @@ function parseDevicePacket(rawData, clientMeta = {}) {
       targetPitch = 0.0;
       targetRoll = 0.0;
     }
-    // 1. Lean Left (Nghiêng bên trái - LEAN_LEFT)
+    // 1. Lean Left (LEAN_LEFT)
     else if (rawActionUpper === 'LEAN_LEFT' || rawActionUpper === 'LEAN_BACK_LEFT') {
       postureKey = 'lean_left';
       targetPitch = 0.0;
       targetRoll = -30.0;
     }
-    // 2. Lean Right (Nghiêng bên phải - LEAN_RIGHT)
+    // 2. Lean Right (LEAN_RIGHT)
     else if (rawActionUpper === 'LEAN_RIGHT' || rawActionUpper === 'LEAN_BACK_RIGHT') {
       postureKey = 'lean_right';
       targetPitch = 0.0;
       targetRoll = 30.0;
     }
-    // 3. Lean Back (Ngã về phía sau)
+    // 3. Lean Back (Leaning backwards)
     else if (rawActionUpper === 'LEAN_BACK' || rawActionUpper === 'LEANBACK') {
       postureKey = 'lean_back';
       targetPitch = -45.0;
@@ -602,7 +602,7 @@ const socketGateway3000 = net.createServer((socket) => {
 
     // Otherwise, this is a raw TCP device stream (e.g. ESP32 client.print("UURT,..."))
     const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
-    console.log(`⚡ [TCP Device kết nối trực tiếp Cổng 3000]: ${clientAddr} (IP: ${clientIp})`);
+    console.log(`⚡ [TCP Device Connected Directly on Port ${SOCKET_PORT}]: ${clientAddr} (IP: ${clientIp})`);
     activeTcpSockets.set(socket, clientIp);
     broadcastDeviceList();
     
@@ -612,7 +612,7 @@ const socketGateway3000 = net.createServer((socket) => {
       const chunkStr = chunk.toString('utf8');
       if (DEBUG_SOCKET) {
         const snippet = chunkStr.replace(/[\r\n]+/g, ' ').substring(0, 100).trim();
-        console.log(`📥 [TCP Data từ ${clientAddr}]: ${chunk.length} bytes -> "${snippet}..."`);
+        console.log(`📥 [TCP Data from ${clientAddr}]: ${chunk.length} bytes -> "${snippet}..."`);
       }
 
       buffer += chunkStr;
@@ -677,7 +677,7 @@ const socketGateway3000 = net.createServer((socket) => {
     function processSingleFrame(frameStr) {
       if (DEBUG_SOCKET) {
         const preview = frameStr.substring(0, 80).replace(/[\r\n]+/g, ' ');
-        console.log(`📦 [Xử lý Frame từ ${clientAddr}]: ${frameStr.length} bytes -> "${preview}..."`);
+        console.log(`📦 [Processing Frame from ${clientAddr}]: ${frameStr.length} bytes -> "${preview}..."`);
       }
       const clientIp = (socket.remoteAddress || '').replace(/^::ffff:/, '').trim() || '127.0.0.1';
       const packet = parseDevicePacket(frameStr, { ip: clientIp, port: socket.remotePort, protocol: 'Raw TCP' });
@@ -685,7 +685,7 @@ const socketGateway3000 = net.createServer((socket) => {
         broadcastTelemetry(packet);
         try { socket.write('+OK\r\n'); } catch (e) {}
       } else if (DEBUG_SOCKET) {
-        console.warn(`⚠️ [Không thể parse frame từ ${clientAddr}]`);
+        console.warn(`⚠️ [Unable to parse frame from ${clientAddr}]`);
       }
     }
 
@@ -703,7 +703,7 @@ const socketGateway3000 = net.createServer((socket) => {
       if (err) {
         console.warn(`TCP socket error (${clientAddr}):`, err.message);
       } else {
-        console.log(`⚡ [TCP Device ngắt kết nối Cổng 3000]: ${clientAddr}`);
+        console.log(`⚡ [TCP Device Disconnected from Port ${SOCKET_PORT}]: ${clientAddr}`);
       }
       activeTcpSockets.delete(socket);
       const stillConnected = getConnectedDeviceIps().includes(clientIp);
@@ -717,7 +717,7 @@ const socketGateway3000 = net.createServer((socket) => {
           timestamp: Date.now()
         });
       } else if (DEBUG_SOCKET) {
-        console.log(`ℹ️ [Socket phụ đóng từ ${clientIp}] vẫn còn socket khác đang mở -> giữ LIVE`);
+        console.log(`ℹ️ [Secondary socket closed from ${clientIp}] another socket is still open -> keeping LIVE`);
       }
     }
 
@@ -727,7 +727,7 @@ const socketGateway3000 = net.createServer((socket) => {
 });
 
 socketGateway3000.listen(SOCKET_PORT, HOST, () => {
-  console.log(`🔌 [SOCKET GATEWAY]: Cổng ${SOCKET_PORT} (Hỗ trợ cả WebSocket ws://:3000 lẫn Raw TCP Socket:3000)`);
+  console.log(`🔌 [SOCKET GATEWAY]: Port ${SOCKET_PORT} (Supports both WebSocket ws://:${SOCKET_PORT} and Raw TCP Socket:${SOCKET_PORT})`);
 });
 
 // ================= 2. PORT 3001: WEB DASHBOARD SERVER ================= //
@@ -739,12 +739,12 @@ webServer3001.listen(WEB_PORT, HOST, () => {
   console.log(`=======================================================`);
   console.log(`🚀 IMU Human Posture Recognition & UURT Gateway`);
   console.log(`=======================================================`);
-  console.log(`👉 Web Dashboard:     http://localhost:${WEB_PORT} (hoặc http://localhost:${SOCKET_PORT})`);
+  console.log(`👉 Web Dashboard:     http://localhost:${WEB_PORT} (or http://localhost:${SOCKET_PORT})`);
   if (localIps.length > 0) {
     console.log(`📱 LAN Mobile:        http://${localIps[0]}:${WEB_PORT}`);
   }
   console.log(`-------------------------------------------------------`);
-  console.log(`🔌 THIẾT BỊ ĐẨY VÀO CỔNG 3000:`);
+  console.log(`🔌 DEVICE TELEMETRY ENDPOINTS (PORT ${SOCKET_PORT}):`);
   console.log(`   + WebSocket:       ws://${localIps[0] || 'localhost'}:${SOCKET_PORT}/ws/imu`);
   console.log(`   + Raw TCP Socket:  ${localIps[0] || 'localhost'}:${SOCKET_PORT}`);
   console.log(`   + HTTP REST API:   POST http://${localIps[0] || 'localhost'}:${SOCKET_PORT}/api/telemetry`);

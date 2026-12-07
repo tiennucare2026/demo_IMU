@@ -1,71 +1,71 @@
 # 🛰️ IMU Real-time Human Posture Recognition & UURT Telemetry System
 
-> **Hệ thống giám sát viễn trắc và nhận diện tư thế người làm việc theo thời gian thực dựa trên cảm biến quán tính IMU.**  
-> Tích hợp máy chủ đa giao thức (Port 3000 Raw TCP / WebSocket / HTTP REST), Web Dashboard trực quan (Port 3001), quản lý đa thiết bị, cơ chế chống ngắt kết nối ảo và hỗ trợ song ngữ EN/KO.
+> **Real-time human posture recognition and telemetry monitoring system powered by wearable IMU inertial sensors.**  
+> Features a multi-protocol hardware gateway (Port 3000 Raw TCP / WebSocket / HTTP REST), an intuitive Web Dashboard (Port 3001), multi-device management, anti-flicker graceful reconnection, and bilingual EN/KO support.
 
 ---
 
-## 📌 Tài Liệu Hướng Dẫn Chi Tiết
-- 📘 **Cẩm nang Toàn diện (Sử dụng & Deploy Ubuntu từ A-Z)**: [HUONG_DAN_SU_DUNG_VA_DEPLOY.md](file:///D:/TienNV/web/demo/IMU/HUONG_DAN_SU_DUNG_VA_DEPLOY.md)
-- 👉 **Hướng dẫn sử dụng đầy đủ**: [USER_GUIDE.md](file:///D:/TienNV/web/demo/IMU/USER_GUIDE.md)
-- 👉 **Hướng dẫn Deploy Server Ubuntu chuyên sâu**: [UBUNTU_DEPLOY_GUIDE.md](file:///D:/TienNV/web/demo/IMU/UBUNTU_DEPLOY_GUIDE.md)
+## 📌 Detailed Documentation
+- 📘 **Comprehensive Guide (Usage & Ubuntu Deployment A–Z)**: [HUONG_DAN_SU_DUNG_VA_DEPLOY.md](HUONG_DAN_SU_DUNG_VA_DEPLOY.md)
+- 👉 **Complete User Guide**: [USER_GUIDE.md](USER_GUIDE.md)
+- 👉 **In-Depth Ubuntu Server Deployment Guide**: [UBUNTU_DEPLOY_GUIDE.md](UBUNTU_DEPLOY_GUIDE.md)
 
 ---
 
-## 🚀 Khởi Động Nhanh
+## 🚀 Quick Start
 
-### 1. Khởi động Server (Node.js thuần, 0 dependency phức tạp)
+### 1. Start the Server (Pure Node.js, minimal dependencies)
 ```bash
-# Mở thư mục dự án
+# Open the project directory
 cd D:\TienNV\web\demo\IMU
 
-# Khởi động máy chủ
+# Start the server
 node server.js
 ```
 
-### 2. Truy cập Web Dashboard
-- **Máy tính cục bộ**: [http://localhost:3001](http://localhost:3001)
-- **Điện thoại / Máy tính bảng cùng mạng LAN**: `http://<IP_Server>:3001` (ví dụ: `http://172.30.1.41:3001`)
+### 2. Access the Web Dashboard
+- **Local computer**: [http://localhost:3001](http://localhost:3001)
+- **Phone / Tablet on the same LAN**: `http://<Server_IP>:3001` (e.g. `http://172.30.1.41:3001`)
 
-### 3. Thiết bị phần cứng kết nối vào Cổng 3000
-- **Raw TCP Socket**: `<IP_Server>:3000` (dành cho ESP32, SIMCom, C++ stream gói tin thô `UURT,len:{...}`)
-- **WebSocket Gateway**: `ws://<IP_Server>:3000/ws/imu`
-- **HTTP POST API**: `POST http://<IP_Server>:3000/api/telemetry`
-- **REST API tra cứu thiết bị**: `GET http://<IP_Server>:3000/api/devices`
-
----
-
-## 🌟 Tính Năng Chính
-
-1. **Kiến Trúc Tách Biệt Cổng 3000 & 3001**:
-   - **Port 3000**: Cổng Gateway chuyên biệt thu nhận dữ liệu phần cứng với bộ phân tích gói tin UURT tốc độ cao, hỗ trợ đa giao thức (Raw TCP, WebSocket, HTTP POST).
-   - **Port 3001**: Màn hình Web Dashboard phục vụ người dùng theo dõi theo thời gian thực.
-2. **Nhận Diện 12 Tư Thế Chuẩn Y Sinh (IMU Research)**:
-   - Tự động phân loại các mã hành động: `SA1`..`SA6`, `DA1`..`DA6`, `ADJUST`, `LEAN_LEFT`, `LEAN_RIGHT`, `LEAN_BACK` thành các hình ảnh minh họa cơ sinh học rõ nét thể hiện trục cột sống và độ gập thắt lưng.
-3. **Quản Lý Đa Thiết Bị (Multi-Device Management)**:
-   - Server tự động phát hiện IP của từng thiết bị gửi gói tin.
-   - Thanh chọn `Device IP` dạng dropdown cho phép chọn thiết bị muốn xem dữ liệu.
-   - Tự động chọn thiết bị kết nối đầu tiên làm mặc định.
-4. **Cơ Chế Đệm 2 Giai Đoạn Chống Chập Chờn Mạng (3-5s Grace Period)**:
-   - Khi mạng Wi-Fi yếu hoặc mất tín hiệu tạm thời: Chuyển sang trạng thái Loading màu vàng `Reconnecting...` trong 4s, giữ nguyên ảnh và chỉ số trên màn hình để tránh chớp tắt khó chịu.
-   - Khi có tín hiệu lại: Tự động khôi phục Live Xanh lập tức.
-   - Khi sau 4s hoàn toàn im lặng: Chuyển sang trạng thái Mất kết nối màu Đỏ (`Disconnected`).
-5. **Giao Diện Chuẩn Quốc Tế & Song Ngữ EN / KO**:
-   - Thiết kế nền sáng hiện đại, độ tương phản cao, tối ưu cho cả desktop lẫn thiết bị di động.
-   - Chuyển đổi ngôn ngữ tức thì giữa **English (Mặc định)** và **Tiếng Hàn (KO)**.
-6. **Nhật Ký Dữ Liệu Socket (Real-time Socket Logs)**:
-   - Terminal màu tối hiển thị dòng dữ liệu thô, có nút Bật/Tắt xem log, Tự động cuộn, Tạm dừng, Sao chép dữ liệu thô.
-7. **Bộ Giả Lập Tư Thế (Simulator)**:
-   - Mặc định ẩn gọn gàng, cho phép kích hoạt nhanh các tư thế mẫu và chế độ tự động chạy demo để kiểm thử.
+### 3. Connect Hardware Devices to Port 3000
+- **Raw TCP Socket**: `<Server_IP>:3000` (for ESP32, SIMCom, C++ streaming raw `UURT,len:{...}` packets)
+- **WebSocket Gateway**: `ws://<Server_IP>:3000/ws/imu`
+- **HTTP POST API**: `POST http://<Server_IP>:3000/api/telemetry`
+- **REST API to query connected devices**: `GET http://<Server_IP>:3000/api/devices`
 
 ---
 
-## 📁 Cấu Trúc Mã Nguồn
+## 🌟 Key Features
+
+1. **Dedicated Dual-Port Architecture (Ports 3000 & 3001)**:
+   - **Port 3000**: Dedicated hardware telemetry gateway with a high-speed UURT packet parser supporting multiple protocols (Raw TCP, WebSocket, HTTP POST).
+   - **Port 3001**: Real-time Web Dashboard UI for monitoring live worker postures and radiation telemetry.
+2. **Biomechanical Posture Recognition (IMU Research)**:
+   - Automatically maps recognized action codes (`SA1`..`SA6`, `DA1`..`DA6`, `ADJUST`, `LEAN_LEFT`, `LEAN_RIGHT`, `LEAN_BACK`) to clear biomechanical visualizations highlighting spine alignment and lumbar flexion.
+3. **Multi-Device Management**:
+   - The server automatically detects each device's source IP address upon packet arrival.
+   - A `Device IP` dropdown selector lets users choose which device to monitor.
+   - Automatically selects the first connected device by default.
+4. **2-Stage Graceful Reconnection Buffer (Grace Period)**:
+   - When Wi-Fi is weak or signal drops briefly: transitions to an amber `Reconnecting...` state while preserving the current posture visual and metrics to prevent jarring flicker.
+   - When signal returns: immediately restores the green LIVE status.
+   - When silence persists past the grace period: transitions to the red `Disconnected` (Standby) state.
+5. **International UI & Bilingual EN / KO Support**:
+   - Clean, high-contrast Light Mode design optimized for both desktop and mobile screens.
+   - Instant language switching between **English (Default)** and **Korean (KO)**.
+6. **Real-Time Socket Logs**:
+   - Dark terminal viewer displaying incoming raw socket streams with Toggle View, Auto-Scroll, Pause/Resume, Copy Raw, and Clear Logs controls.
+7. **Posture Simulator**:
+   - Collapsed by default; lets users trigger preset postures manually or run Auto Demo mode for testing without hardware.
+
+---
+
+## 📁 Source Code Structure
 
 ```
 IMU/
 ├── assets/
-│   └── postures/           # Bộ hình ảnh minh họa tư thế y sinh chuẩn
+│   └── postures/               # Biomechanical posture reference illustrations
 │       ├── standing.jpg
 │       ├── waist_bent_45.jpg
 │       ├── waist_bent_90.jpg
@@ -75,23 +75,23 @@ IMU/
 │       ├── lean_right.jpg
 │       └── lean_back.jpg
 ├── css/
-│   └── style.css           # Bảng phong cách CSS Design System
+│   └── style.css               # CSS Design System stylesheet
 ├── js/
-│   ├── constants.js        # Cấu hình tư thế, quy tắc ánh xạ & từ điển EN/KO
-│   ├── sound-fx.js         # Âm thanh phản hồi Web Audio API
-│   ├── theme-manager.js    # Quản lý giao diện sáng
-│   ├── imu-engine.js       # Bộ lọc EMA, xử lý góc nghiêng & thuật toán chuyển động
-│   ├── hardware-connector.js # Kết nối WebSocket & quản lý luồng dữ liệu
-│   ├── posture-visualizer.js # Bộ cập nhật hình ảnh minh họa tư thế
-│   └── app.js              # Bộ điều phối chính Dashboard (Multi-device, 2-stage watchdog)
+│   ├── constants.js            # Posture configs, action mappings & EN/KO dictionaries
+│   ├── sound-fx.js             # Web Audio API sound feedback synthesizer
+│   ├── theme-manager.js        # Light theme manager
+│   ├── imu-engine.js           # EMA filter, tilt estimation & motion algorithms
+│   ├── hardware-connector.js   # WebSocket client & sensor data stream connector
+│   ├── posture-visualizer.js   # Real-time 2D SVG skeletal posture animation engine
+│   └── app.js                  # Main Dashboard orchestrator (multi-device, 2-stage watchdog)
 ├── arduino/
-│   ├── esp32_uurt_device.ino   # Firmware ESP32 kết nối Cổng 3000 bắn gói tin UURT
-│   └── esp32_mpu6050_imu.ino   # Firmware ESP32 đọc cảm biến MPU6050
-├── index.html              # Màn hình Dashboard HTML
-├── server.js               # Máy chủ Gateway Cổng 3000 & Web Dashboard Cổng 3001
-├── USER_GUIDE.md           # Sách hướng dẫn sử dụng chi tiết
-└── README.md               # Tài liệu tóm tắt dự án
+│   ├── esp32_uurt_device.ino   # ESP32 firmware pushing UURT packets to Port 3000
+│   └── esp32_mpu6050_imu.ino   # ESP32 firmware reading MPU6050 IMU sensor
+├── index.html                  # Web Dashboard HTML page
+├── server.js                   # Port 3000 Telemetry Gateway & Port 3001 Web Server
+├── USER_GUIDE.md               # Detailed user manual
+└── README.md                   # Project overview
 ```
 
 ---
-*IMU Posture Recognition System - Sẵn sàng cho môi trường giám sát an toàn lao động và y sinh học.*
+*IMU Posture Recognition System — Ready for workplace safety and biomechanical monitoring.*

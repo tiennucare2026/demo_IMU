@@ -36,12 +36,12 @@ def make_uurt_packet(item):
     return f"UURT,{len(json_str)}:{json_str}\n"
 
 def main():
-    print(f"🔌 Đang kết nối tới TCP Socket {TCP_HOST}:{TCP_PORT} ...")
+    print(f"🔌 Connecting to TCP Socket {TCP_HOST}:{TCP_PORT} ...")
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.connect((TCP_HOST, TCP_PORT))
-        print("✅ Kết nối thành công! Bắt đầu đẩy dữ liệu UURT mỗi 3 giây...")
-        print("👉 Nhấn Ctrl+C để dừng.")
+        print("✅ Connected! Pushing UURT telemetry every 3 seconds...")
+        print("👉 Press Ctrl+C to stop.")
 
         idx = 0
         while True:
@@ -53,9 +53,9 @@ def main():
             time.sleep(3.0)
 
     except KeyboardInterrupt:
-        print("\nĐã dừng kiểm thử.")
+        print("\nTest stopped.")
     except Exception as e:
-        print(f"❌ Lỗi kết nối: {e}")
+        print(f"❌ Connection error: {e}")
     finally:
         try:
             s.close()

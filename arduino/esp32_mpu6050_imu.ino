@@ -27,11 +27,11 @@ void setup() {
   Wire.begin(21, 22); // ESP32 default SDA=21, SCL=22
 
   if (!mpu.begin()) {
-    Serial.println("MPU6050 không tìm thấy, kiểm tra dây cắm I2C!");
+    Serial.println("MPU6050 not found, please check I2C wiring!");
     while (1) delay(500);
   }
 
-  // Cấu hình dải đo
+  // Configure measurement ranges
   mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
   mpu.setGyroRange(MPU6050_RANGE_500_DEG);
   mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
@@ -47,22 +47,22 @@ void loop() {
     sensors_event_t a, g, temp;
     mpu.getEvent(&a, &g, &temp);
 
-    // Gia tốc (m/s^2)
+    // Acceleration (m/s^2)
     float ax = a.acceleration.x;
     float ay = a.acceleration.y;
     float az = a.acceleration.z;
 
-    // Vận tốc góc (chuyển rad/s sang deg/s)
+    // Angular velocity (convert rad/s to deg/s)
     float gx = g.gyro.x * 57.2957795;
     float gy = g.gyro.y * 57.2957795;
     float gz = g.gyro.z * 57.2957795;
 
-    // Tính góc nghiêng sơ bộ (Pitch & Roll từ gia tốc)
+    // Estimate preliminary tilt angles (Pitch & Roll from accelerometer)
     float pitch = atan2(az, sqrt(ax * ax + ay * ay)) * 57.2957795;
     float roll  = atan2(ax, sqrt(ay * ay + az * az)) * 57.2957795;
-    float yaw   = 0.0; // Yaw cần la bàn hoặc tích phân gyro
+    float yaw   = 0.0; // Yaw requires a magnetometer or gyroscope integration
 
-    // Gửi CSV qua Serial: ax,ay,az,gx,gy,gz,pitch,roll,yaw
+    // Send CSV over Serial: ax,ay,az,gx,gy,gz,pitch,roll,yaw
     Serial.printf("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", 
                   ax, ay, az, gx, gy, gz, pitch, roll, yaw);
   }

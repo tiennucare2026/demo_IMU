@@ -1,31 +1,31 @@
-# 📖 TÀI LIỆU TOÀN DIỆN: HƯỚNG DẪN SỬ DỤNG VÀ DEPLOY HỆ THỐNG IMU
+# 📖 COMPREHENSIVE GUIDE: IMU SYSTEM OPERATION & DEPLOYMENT
 
-> **Dự án**: IMU Human Posture Recognition & Radiation Telemetry Dashboard  
-> **Phiên bản**: 1.2.0 Production  
-> **Tài liệu gồm 2 phần lớn**:  
-> 1. **Cẩm nang vận hành & sử dụng hệ thống (User Guide)**  
-> 2. **Hướng dẫn triển khai chi tiết lên Server Ubuntu (Deployment Guide)**
-
----
-
-## MỤC LỤC
-- [PHẦN I: TỔNG QUAN KIẾN TRÚC HỆ THỐNG](#phần-i-tổng-quan-kiến-trúc-hệ-thống)
-- [PHẦN II: GIAO THỨC TRUYỀN THÔNG UURT & BẢNG MÃ HÀNH ĐỘNG](#phần-ii-giao-thức-truyền-thông-uurt--bảng-mã-hành-động)
-- [PHẦN III: CÁC TÍNH NĂNG THÔNG MINH NỔI BẬT](#phần-iii-các-tính-năng-thông-minh-nổi-bật)
-- [PHẦN IV: HƯỚNG DẪN VẬN HÀNH TRÊN GIAO DIỆN WEB](#phần-iv-hướng-dẫn-vận-hành-trên-giao-diện-web)
-- [PHẦN V: HƯỚNG DẪN DEPLOY LÊN SERVER UBUNTU (TỪ A - Z)](#phần-v-hướng-dẫn-deploy-lên-server-ubuntu-từ-a---z)
-- [PHẦN VI: KẾT NỐI THIẾT BỊ PHẦN CỨNG (ESP32 / MCU)](#phần-vi-kết-nối-thiết-bị-phần-cứng-esp32--mcu)
-- [PHẦN VII: KHẮC PHỤC SỰ CỐ THƯỜNG GẶP (TROUBLESHOOTING)](#phần-vii-khắc-phục-sự-cố-thường-gặp-troubleshooting)
+> **Project**: IMU Human Posture Recognition & Radiation Telemetry Dashboard  
+> **Version**: 1.2.0 Production  
+> **This document covers two major sections**:  
+> 1. **System Operation & User Guide**  
+> 2. **Ubuntu Server Deployment Guide (A – Z)**
 
 ---
 
-# PHẦN I: TỔNG QUAN KIẾN TRÚC HỆ THỐNG
+## TABLE OF CONTENTS
+- [PART I: SYSTEM ARCHITECTURE OVERVIEW](#part-i-system-architecture-overview)
+- [PART II: UURT PROTOCOL & BIOMECHANICAL ACTION CODES](#part-ii-uurt-protocol--biomechanical-action-codes)
+- [PART III: KEY INTELLIGENT FEATURES](#part-iii-key-intelligent-features)
+- [PART IV: WEB DASHBOARD OPERATION GUIDE](#part-iv-web-dashboard-operation-guide)
+- [PART V: UBUNTU SERVER DEPLOYMENT GUIDE (A – Z)](#part-v-ubuntu-server-deployment-guide-a--z)
+- [PART VI: HARDWARE DEVICE INTEGRATION (ESP32 / MCU)](#part-vi-hardware-device-integration-esp32--mcu)
+- [PART VII: TROUBLESHOOTING](#part-vii-troubleshooting)
 
-Hệ thống được thiết kế theo kiến trúc **Dual-Port (2 Cổng mạng độc lập)** chạy trên nền Node.js thuần, tối ưu hóa tốc độ và không phụ thuộc framework nặng:
+---
+
+# PART I: SYSTEM ARCHITECTURE OVERVIEW
+
+The system uses a **Dual-Port Architecture (two independent network ports)** built on pure Node.js, optimized for low latency without heavy framework overhead:
 
 ```
 +-------------------------------------------------------------------------------+
-|                       MÁY CHỦ TRUNG TÂM (SERVER.JS)                          |
+|                         CENTRAL SERVER (SERVER.JS)                            |
 +-------------------------------------------------------------------------------+
                                   |
          +------------------------+------------------------+
@@ -34,178 +34,178 @@ Hệ thống được thiết kế theo kiến trúc **Dual-Port (2 Cổng mạn
 +----------------------------------+     +------------------------------------+
 |     PORT 3000: SOCKET GATEWAY    |     |      PORT 3001: WEB DASHBOARD      |
 +----------------------------------+     +------------------------------------+
-| 1. Raw TCP Socket (Port 3000)    |     | 1. HTTP Server phục vụ giao diện   |
-| 2. WebSocket ws://:3000/ws/imu   |     |    (HTML, CSS, JS, Assets ảnh)     |
-| 3. HTTP REST POST /api/telemetry |     | 2. WebSocket đồng bộ ws://:3001    |
-| 4. HTTP GET /api/devices         |     | 3. Tối ưu Responsive PC & Mobile   |
+| 1. Raw TCP Socket (Port 3000)    |     | 1. HTTP Server serving Web UI      |
+| 2. WebSocket ws://:3000/ws/imu   |     |    (HTML, CSS, JS, Assets)         |
+| 3. HTTP REST POST /api/telemetry |     | 2. WebSocket sync ws://:3001       |
+| 4. HTTP GET /api/devices         |     | 3. Responsive PC & Mobile layout   |
 +----------------------------------+     +------------------------------------+
          ^                                                 ^
-         | (Truyền gói tin UURT)                           | (Xem Dashboard)
-+----------------------------------+             +-------------------+
-| THIẾT BỊ NHÚNG (ESP32, MCU, IMU) |             | BÁC SĨ / KỸ SƯ    |
-+----------------------------------+             +-------------------+
+         | (Streams UURT packets)                          | (Monitors Dashboard)
++----------------------------------+             +----------------------+
+| EMBEDDED DEVICE (ESP32, MCU, IMU)|             | OPERATOR / ENGINEER  |
++----------------------------------+             +----------------------+
 ```
 
-### Cấu trúc mã nguồn dự án:
+### Project Source Structure:
 ```
 IMU/
-├── server.js                  # Máy chủ trung tâm (Gateway Port 3000 & Web Port 3001)
-├── package.json               # Cấu hình dự án (Chỉ phụ thuộc thư viện 'ws')
-├── index.html                 # Giao diện Web Dashboard chính
+├── server.js                  # Central server (Gateway Port 3000 & Web Port 3001)
+├── package.json               # Project configuration (depends only on 'ws')
+├── index.html                 # Main Web Dashboard UI
 ├── css/
-│   └── style.css              # Tùy biến hiệu ứng Theme, Glow, Animation, Dropdown
+│   └── style.css              # Custom styling, themes, glow, animations & dropdowns
 ├── js/
-│   ├── app.js                 # Điều khiển luồng ứng dụng chính, TTL 2 phút, Grace period
-│   ├── constants.js           # Định nghĩa 12 tư thế, màu sắc, từ điển song ngữ EN/KO
-│   ├── hardware-connector.js  # Bộ kết nối WebSocket / TCP tự động phục hồi
-│   ├── imu-engine.js          # Bộ lọc động học IMU & phát hiện té ngã
-│   ├── posture-visualizer.js  # Quản lý hình ảnh minh họa cơ sinh học
-│   ├── sound-fx.js            # Hiệu ứng âm thanh cảnh báo Audio Synthesizer
-│   └── theme-manager.js       # Quản lý giao diện Sáng / Tối
+│   ├── app.js                 # Main app controller, 2-min TTL, grace-period watchdog
+│   ├── constants.js           # Posture definitions, colors & EN/KO dictionaries
+│   ├── hardware-connector.js  # Auto-reconnecting WebSocket / sensor connector
+│   ├── imu-engine.js          # IMU kinematic filter & fall detection engine
+│   ├── posture-visualizer.js  # Real-time 2D SVG biomechanical skeletal visualizer
+│   ├── sound-fx.js            # Web Audio API feedback & alarm synthesizer
+│   └── theme-manager.js       # Light theme controller
 ├── assets/
-│   ├── logo.png               # Logo dự phòng offline
-│   └── postures/              # Bộ ảnh vẽ cơ sinh học độ nét cao (Standing, Bending, Squat...)
+│   ├── logo.png               # Offline fallback logo
+│   └── postures/              # Reference biomechanical posture illustrations
 └── scripts/
-    └── test_device_push.js    # Script kiểm thử đẩy gói tin giả lập TCP / WebSocket
+    └── test_device_push.js    # TCP / WebSocket simulated telemetry test script
 ```
 
 ---
 
-# PHẦN II: GIAO THỨC TRUYỀN THÔNG UURT & BẢNG MÃ HÀNH ĐỘNG
+# PART II: UURT PROTOCOL & BIOMECHANICAL ACTION CODES
 
-## 1. Định dạng gói tin UURT chuẩn
-Thiết bị phần cứng truyền chuỗi ký tự thô lên server cổng 3000 theo định dạng:
+## 1. Standard UURT Packet Format
+Hardware devices stream raw telemetry strings to Port 3000 using the format:
 ```text
-UURT,<độ_dài_json>:{"cps":"%d", "doserate":"%2f", "neutron":"%2f", "calib":[%f,%f,%f], "spc":"%s", "timestamp":%lld, "Action":"%s"}
+UURT,<json_length>:{"cps":"%d", "doserate":"%2f", "neutron":"%2f", "calib":[%f,%f,%f], "spc":"%s", "timestamp":%lld, "Action":"%s"}
 ```
 
-**Ví dụ gói tin thực tế:**
+**Real-world packet example:**
 ```json
 UURT,108:{"cps":"45","doserate":"0.08","neutron":"0.00","calib":[0.0,9.81,0.0],"Action":"SA1","timestamp":1794445633165}
 ```
 
-## 2. Bảng phân loại 12 tư thế y sinh học (Clinical Actions)
+## 2. Clinical Biomechanical Action Classification Table
 
-| Mã Action | Tên tư thế chuẩn | Tên Tiếng Hàn | Góc nghiêng (Pitch / Roll) | Ảnh minh họa | Ý nghĩa cơ sinh học |
+| Action Code | Standard Posture Name | Korean Name | Tilt Angle (Pitch / Roll) | Reference Asset | Biomechanical Meaning |
 | :---: | :--- | :--- | :---: | :---: | :--- |
-| **SA1** | Standing | 서 있는 상태 | Pitch ~0° | `standing.jpg` | Đứng thẳng tự nhiên, cột sống chuẩn. |
-| **SA2** | Standing Steady | 안정 기립 자세 | Pitch ~0° | `standing.jpg` | Giữ nguyên tư thế đứng ổn định. |
-| **SA3** | Waist Bent 45° | 허리 45도 구부림 | Pitch ~45° | `waist_bent_45.jpg` | Gập lưng vừa 45°, tăng áp lực đĩa đệm. |
-| **SA4** | Waist Bent 90° | 허리 90도 구부림 | Pitch ~88° | `waist_bent_90.jpg` | Cúi gập sâu 90°, tải trọng lưng rất cao. |
-| **SA5** | Full Squat | 완전 쪼그려 앉기 | Pitch ~20° | `full_squat.jpg` | Ngồi xổm gập gối tối đa. |
-| **SA6** | Deep Squat | 깊은 스쿼트 | Pitch ~25° | `full_squat.jpg` | Tư thế squat sâu. |
-| **DA1..DA6** | Tương đương SA1..6 | Đồng bộ SA1..6 | Đồng bộ | Đồng bộ | Các tư thế chu kỳ vận động tương ứng. |
-| **ADJUST** | Moving / Adjust | 움직임 / 이동 | Pitch ~5° | `walking.jpg` | Đang di chuyển, bước đi hoặc đổi tư thế. |
-| **LEAN_LEFT** | Leaning Left | 왼쪽으로 기울임 | Roll -35° | `lean_left.jpg` | Nghiêng lệch trọng tâm về bên trái. |
-| **LEAN_RIGHT**| Leaning Right | 오른쪽으로 기울임 | Roll +35° | `lean_right.jpg` | Nghiêng lệch trọng tâm về bên phải. |
-| **LEAN_BACK** | Leaning Back | 뒤로 젖힘 | Pitch -45° | `lean_back.jpg` | Ngửa người quá mức về phía sau. |
+| **SA1** | Standing | 서 있는 상태 | Pitch ~0° | `standing.jpg` | Natural upright standing with neutral spine. |
+| **SA2** | Standing Arms Raised | 서서 손 올림 | Pitch ~0° | `standing.jpg` | Upright standing posture with arms raised. |
+| **SA3** | Waist Bent 45° | 허리 45도 구부림 | Pitch ~45° | `waist_bent_45.jpg` | Moderate 45° forward bend, increased disc load. |
+| **SA4** | Waist Bent 90° | 허리 90도 구부림 | Pitch ~88° | `waist_bent_90.jpg` | Deep 90° stooping, peak lumbar spine torque. |
+| **SA5** | Full Squat | 완전 쪼그려 앉기 | Pitch ~20° | `full_squat.jpg` | Full squat with deep knee flexion. |
+| **SA6** | Squat Arms Raised | 완전히 앉아 손 올림 | Pitch ~20° | `full_squat.jpg` | Deep squat with arms raised. |
+| **DA1..DA6** | Dynamic SA1..SA6 | Dynamic SA1..SA6 | Synced | Synced | Corresponding dynamic motion / transition actions. |
+| **ADJUST** | Moving / Adjust | 움직임 / 이동 | Pitch ~5° | `adjust.jpg` | Dynamic gait, walking, or posture transition. |
+| **LEAN_LEFT** | Leaning Left | 왼쪽으로 기울임 | Roll -35° | `lean_left.jpg` | Lateral body tilt toward the left side. |
+| **LEAN_RIGHT** | Leaning Right | 오른쪽으로 기울임 | Roll +35° | `lean_right.jpg` | Lateral body tilt toward the right side. |
+| **LEAN_BACK** | Leaning Back | 뒤로 젖힘 | Pitch -45° | `lean_back.jpg` | Backward torso extension beyond neutral axis. |
 
 > [!NOTE]
-> Khi thiết bị gửi một chuỗi hành động lạ nằm ngoài bảng trên: Giao diện sẽ hiển thị vòng xoay **Analyzing Posture...** trên ảnh để người dùng nhận biết thiết bị đang tính toán tư thế.
+> When a device sends an unrecognized action outside the table above, the dashboard displays an **Analyzing Posture...** spinner overlay so operators know the device is still computing the posture.
 
 ---
 
-# PHẦN III: CÁC TÍNH NĂNG THÔNG MINH NỔI BẬT
+# PART III: KEY INTELLIGENT FEATURES
 
-### 1. Quản lý Đa Thiết Bị (Multi-Device Management)
-- **Tự động nhận diện IP**: Khi thiết bị kết nối vào cổng 3000, server tự bóc tách IP nguồn và lưu vào danh sách.
-- **Mặc định chọn thiết bị đầu tiên**: Tránh màn hình trống khi khởi chạy.
-- **Hộp chọn Dropdown `#device-ip-select`**: Người dùng có thể chọn bất kỳ IP nào để theo dõi.
-- **Bộ lọc hiển thị độc lập**: Chỉ dữ liệu của IP đang chọn mới hiển thị lên bảng điều khiển; dữ liệu các thiết bị khác vẫn được ghi đầy đủ vào Terminal Log.
+### 1. Multi-Device Management
+- **Automatic IP Detection**: When a device connects to Port 3000, the server extracts its source IP and adds it to the active device pool.
+- **Auto-Select First Device**: Prevents an empty screen on initial startup.
+- **`#device-ip-select` Dropdown**: Lets users switch between any connected device IP on the fly.
+- **Independent Display Filtering**: Only telemetry from the selected IP drives the main cards and visualizer, while packets from all devices continue to be logged in the terminal viewer.
 
-### 2. Bộ đệm chống mạng chập chờn 2 giai đoạn (Grace Period 3-5s)
-Tránh hiện tượng mất gói tin 1-2 giây làm màn hình chớp tắt báo ngắt kết nối:
-1. **Sau 2.5s mất tín hiệu**: Chuyển sang trạng thái **Reconnecting...** (Vàng Amber, ping nhấp nháy), giữ nguyên ảnh và số đo trên màn hình.
-2. **Nếu có tín hiệu lại trong 4s tiếp theo**: Tức thì phục hồi về trạng thái Live Xanh.
-3. **Nếu sau 4s vẫn mất tín hiệu**: Lúc này mới chính thức bật màn hình đỏ báo Disconnected (Standby).
+### 2. 2-Stage Graceful Reconnection Buffer
+Prevents brief 1–2 second packet drops from causing jarring disconnect flickers:
+1. **Heartbeat Timeout**: Transitions to an amber **Reconnecting...** state (pulsing beacon) while retaining the current posture visual and telemetry values.
+2. **Signal Recovers Within Grace Window**: Immediately restores green LIVE status.
+3. **Grace Period Expires Without Packets**: Officially switches to the red **Disconnected (Standby)** state.
 
-### 3. Tự động xóa thiết bị sau 2 phút mất kết nối (Auto-Purge 2 Minutes)
-- Cứ mỗi 5 giây, tiến trình quét ngầm `cleanupExpiredDevices()` sẽ kiểm tra thời gian `Date.now() - lastSeen` của từng thiết bị.
-- Nếu một thiết bị **mất tín hiệu quá 2 phút (120 giây)**:
-  - Thiết bị đó bị loại bỏ khỏi hộp chọn `#device-ip-select` để đảm bảo menu chỉ chứa thiết bị đang Live.
-  - **Trường hợp hết sạch thiết bị (0 dev)**: Hộp chọn hiển thị thông báo **`No Devices`** (Tiếng Hàn: `연결된 기기 없음`), badge về `0 dev`, và Dashboard chuyển về trạng thái Standby.
-  - Khi thiết bị hoạt động trở lại: Tự động thêm lại vào danh sách và kích hoạt lại Dashboard ngay tức thì.
-
----
-
-# PHẦN IV: HƯỚNG DẪN VẬN HÀNH TRÊN GIAO DIỆN WEB
-
-### 1. Khu vực Header
-- **Logo NuCare**: Tối ưu responsive (lớn sắc nét `56px` trên PC, gọn gàng `32px` trên Mobile).
-- **Socket IP Badge**: Hiển thị địa chỉ IP và Port của máy chủ (`Socket IP: 172.30.1.41:3000`). Chấm xanh thể hiện kết nối WebSocket tới server ổn định.
-- **Nút chuyển đổi ngôn ngữ (EN / KO)**: Chuyển đổi toàn bộ giao diện sang Tiếng Hàn hoặc Tiếng Anh tức thì.
-
-### 2. Thanh Device Socket (UURT)
-- Chứa đèn trạng thái kết nối, ô chọn **Device IP** và nhãn giao thức **TCP :3000**.
-- Nút **View Log**: Bấm vào để cuộn nhanh xuống màn hình Terminal xem gói tin thô.
-
-### 3. Khung hiển thị tư thế trung tâm
-- **Huy hiệu Device Action**: Gộp chung tên tư thế và mã hành động (ví dụ: `Device Action: Standing (SA1)`).
-- **Ảnh minh họa chuẩn y sinh**: Chuyển ảnh mượt mà, không giật lag.
-- **Standby Overlay**: Tự động bật khi mất kết nối.
-- **Analyzing Overlay**: Vòng xoay phân tích khi mã tư thế chưa xác định.
-
-### 4. Bảng Giả Lập Tư Thế (Simulator - Mặc định ẩn)
-- Bấm vào thanh **"Device Posture Simulator"** để mở ra.
-- Có đầy đủ 8 nút tư thế mẫu (`Standing`, `Waist Bent 45°`, `Waist Bent 90°`, `Full Squat`, `Adjust`, `Lean Left`, `Lean Right`, `Lean Back`).
-- Nút **Auto Demo**: Tự động chuyển đổi các tư thế tuần tự mỗi 2.5s để trình diễn tính năng.
-
-### 5. Terminal Nhật Ký Socket (Socket Logs - Mặc định ẩn)
-- Hiển thị dòng dữ liệu thô gửi lên máy chủ.
-- Hỗ trợ các nút: **Auto-scroll** (Tự cuộn), **Pause / Resume** (Tạm dừng), **Copy Raw** (Sao chép), **Clear Logs** (Xóa log).
+### 3. Automatic 2-Minute Inactive Device Purge
+- Every 5 seconds, the background sweeper `cleanupExpiredDevices()` checks `Date.now() - lastSeen` for each device.
+- If a device remains **silent for more than 2 minutes (120 seconds)**:
+  - It is removed from `#device-ip-select` so the dropdown only lists live devices.
+  - **When 0 devices remain (`0 dev`)**: The dropdown shows **`No Devices`** (Korean: `연결된 기기 없음`), the badge displays `0 dev`, and the Dashboard enters Standby mode.
+  - When the device resumes streaming, it is automatically re-registered and the Dashboard immediately returns to LIVE mode.
 
 ---
 
-# PHẦN V: HƯỚNG DẪN DEPLOY LÊN SERVER UBUNTU (TỪ A - Z)
+# PART IV: WEB DASHBOARD OPERATION GUIDE
 
-Áp dụng cho **Ubuntu Server 20.04 / 22.04 / 24.04 LTS**.
+### 1. Header Bar
+- **NuCare Logo**: Responsive sizing (`56px` on desktop, compact `32px` on mobile).
+- **Socket IP Badge**: Displays the gateway server IP and port (`Socket IP: 172.30.1.41:3000`). A green dot confirms an active WebSocket connection.
+- **Language Switcher (EN / KO)**: Switches all UI labels between English and Korean instantaneously.
 
-## BƯỚC 1: Cài đặt Node.js và PM2 trên Ubuntu
-Đăng nhập SSH vào server Ubuntu:
+### 2. Device Socket (UURT) Bar
+- Displays the live connection status indicator, **Device IP** selector dropdown, and **TCP :3000** protocol badge.
+- **View Log** button: Smoothly scrolls down and expands the live terminal log viewer.
+
+### 3. Central Posture Stage
+- **Device Action Badge**: Displays the recognized posture name together with the action code (e.g., `Device Action: Standing Upright (SA1)`).
+- **Biomechanical Visualization**: Smooth, real-time 2D skeletal animation with an optional **Show Detail** spine protractor overlay.
+- **Standby Overlay**: Displayed automatically when no device is connected.
+- **Analyzing Overlay**: Displays a spinner when an unrecognized action code persists.
+
+### 4. Device Posture Simulator (Collapsed by Default)
+- Click the **"Device Posture Simulator"** header bar to expand.
+- Provides preset buttons (`Standing`, `Waist Bent 45°`, `Waist Bent 90°`, `Full Squat`, `Lean Left`, `Lean Right`, `Lean Back`).
+- **Auto Demo** button: Automatically cycles through presets every 2.5s for demonstrations.
+
+### 5. Real-Time Socket Logs Terminal (Collapsed by Default)
+- Displays incoming raw telemetry packets received by the server.
+- Includes **Auto-scroll**, **Pause / Resume**, **Copy Raw**, and **Clear Logs** controls.
+
+---
+
+# PART V: UBUNTU SERVER DEPLOYMENT GUIDE (A – Z)
+
+Applies to **Ubuntu Server 20.04 / 22.04 / 24.04 LTS**.
+
+## STEP 1: Install Node.js and PM2 on Ubuntu
+Connect to your Ubuntu server via SSH:
 ```bash
-ssh username@<IP_UBUNTU_SERVER>
+ssh username@<UBUNTU_SERVER_IP>
 ```
 
-Chạy chuỗi lệnh sau để cập nhật và cài đặt Node.js 20.x LTS:
+Update packages and install Node.js 20.x LTS:
 ```bash
-# 1. Cập nhật apt
+# 1. Update apt
 sudo apt update && sudo apt upgrade -y
 sudo apt install -y curl wget git ufw
 
-# 2. Cài đặt Node.js 20.x
+# 2. Install Node.js 20.x
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs
 
-# 3. Kiểm tra phiên bản
-node -v   # Phải >= v18.0.0 (Khuyên dùng v20.x)
+# 3. Verify versions
+node -v   # Must be >= v18.0.0 (v20.x recommended)
 npm -v
 
-# 4. Cài đặt PM2 (Process Manager production)
+# 4. Install PM2 (Production Process Manager)
 sudo npm install -g pm2
 ```
 
 ---
 
-## BƯỚC 2: Tải mã nguồn dự án lên Server
-Tạo thư mục làm việc:
+## STEP 2: Upload Project Source Code to the Server
+Create the deployment directory:
 ```bash
 sudo mkdir -p /var/www/imu-dashboard
 sudo chown -R $USER:$USER /var/www/imu-dashboard
 cd /var/www/imu-dashboard
 ```
 
-Đưa mã nguồn lên bằng Git hoặc SCP:
-- **Dùng Git:**
+Upload the source code via Git or SCP:
+- **Using Git:**
   ```bash
-  git clone <URL_GIT_CUA_BAN> .
+  git clone <YOUR_GIT_URL> .
   ```
-- **Hoặc copy từ máy tính cá nhân bằng SCP:**
+- **Or copy from your local machine via SCP:**
   ```bash
-  # Chạy lệnh này từ máy tính của bạn
-  scp -r * username@<IP_UBUNTU_SERVER>:/var/www/imu-dashboard/
+  # Run this command from your local computer
+  scp -r * username@<UBUNTU_SERVER_IP>:/var/www/imu-dashboard/
   ```
 
-Cài đặt thư viện dependencies:
+Install dependencies:
 ```bash
 cd /var/www/imu-dashboard
 npm install --omit=dev
@@ -213,72 +213,72 @@ npm install --omit=dev
 
 ---
 
-## BƯỚC 3: Cấu hình Firewall (Mở cổng mạng UFW)
+## STEP 3: Configure Firewall (UFW Ports)
 
 > [!WARNING]
-> Luôn luôn mở cổng SSH (`22/tcp`) trước khi bật tường lửa để tránh mất quyền điều khiển server qua SSH!
+> Always allow SSH (`22/tcp`) before enabling UFW so you do not lose remote SSH access!
 
 ```bash
-# Cho phép SSH
+# Allow SSH
 sudo ufw allow 22/tcp
 
-# Cho phép cổng Gateway thiết bị phần cứng
+# Allow Hardware Device Gateway Port
 sudo ufw allow 3000/tcp
 
-# Cho phép cổng Web Dashboard
+# Allow Web Dashboard Port
 sudo ufw allow 3001/tcp
 
-# (Tùy chọn) Cho phép cổng Web tiêu chuẩn nếu dùng Nginx
+# (Optional) Allow standard HTTP/HTTPS ports if using Nginx
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
 
-# Kích hoạt Firewall
+# Enable Firewall
 sudo ufw enable
 sudo ufw status
 ```
 
-*(Lưu ý: Nếu dùng VPS trên AWS, Google Cloud, DigitalOcean, Azure, Oracle Cloud: Hãy mở thêm Inbound Rule cho Port `3000` và `3001` trên bảng điều khiển Security Group của nhà cung cấp).*
+*(Note: If running on a cloud VPS such as AWS, Google Cloud, DigitalOcean, Azure, or Oracle Cloud, also add Inbound Rules for TCP ports `3000` and `3001` in your cloud provider's Security Group console.)*
 
 ---
 
-## BƯỚC 4: Khởi chạy dịch vụ với PM2 (Chạy 24/7)
+## STEP 4: Start the Service with PM2 (24/7 Operation)
 
-Chạy dự án:
+Start the server:
 ```bash
 cd /var/www/imu-dashboard
 pm2 start server.js --name "imu-server"
 ```
 
-Cấu hình tự khởi động cùng hệ thống khi reboot server:
+Configure auto-start on system reboot:
 ```bash
 pm2 startup
-# Copy và thực thi dòng lệnh sudo do PM2 in ra màn hình
+# Copy and execute the `sudo` command printed by PM2
 pm2 save
 ```
 
-**Các lệnh kiểm tra hữu ích:**
+**Useful PM2 commands:**
 ```bash
-pm2 status                  # Xem trạng thái CPU, Memory
-pm2 logs imu-server         # Xem log dữ liệu thiết bị realtime
-pm2 restart imu-server      # Khởi động lại khi sửa code
-pm2 stop imu-server         # Tắt server
+pm2 status                  # Check CPU, memory, and running status
+pm2 logs imu-server         # View real-time telemetry logs
+pm2 restart imu-server      # Restart after code updates
+pm2 stop imu-server         # Stop the server
 ```
 
 ---
 
-## BƯỚC 5: (Tùy chọn) Cấu hình Nginx Reverse Proxy & SSL (HTTPS)
+## STEP 5: (Optional) Configure Nginx Reverse Proxy & SSL (HTTPS)
 
-Nếu bạn muốn truy cập qua Tên miền (Domain) và cổng 80/443 thay vì phải gõ cổng `:3001`:
+If you want to access the dashboard via a custom domain on ports 80/443 instead of `:3001`:
 
-1. Cài đặt Nginx:
+1. Install Nginx:
    ```bash
    sudo apt install -y nginx
    ```
-2. Tạo file cấu hình:
+2. Create the site config:
    ```bash
    sudo nano /etc/nginx/sites-available/imu
    ```
-   Dán nội dung sau vào file (thay `yourdomain.com` bằng domain của bạn):
+   Paste the following configuration (replace `yourdomain.com` with your domain):
    ```nginx
    server {
        listen 80;
@@ -311,13 +311,13 @@ Nếu bạn muốn truy cập qua Tên miền (Domain) và cổng 80/443 thay v�
        }
    }
    ```
-3. Kích hoạt và khởi động lại Nginx:
+3. Enable the site and restart Nginx:
    ```bash
    sudo ln -sf /etc/nginx/sites-available/imu /etc/nginx/sites-enabled/
    sudo nginx -t
    sudo systemctl restart nginx
    ```
-4. Cài SSL Let's Encrypt tự động:
+4. Provision a free Let's Encrypt SSL certificate:
    ```bash
    sudo apt install -y certbot python3-certbot-nginx
    sudo certbot --nginx -d yourdomain.com
@@ -325,9 +325,9 @@ Nếu bạn muốn truy cập qua Tên miền (Domain) và cổng 80/443 thay v�
 
 ---
 
-# PHẦN VI: KẾT NỐI THIẾT BỊ PHẦN CỨNG (ESP32 / MCU)
+# PART VI: HARDWARE DEVICE INTEGRATION (ESP32 / MCU)
 
-Trong code C++ của vi điều khiển ESP32, cấu hình IP máy chủ Ubuntu và cổng 3000:
+In your ESP32 C++ firmware, configure the Ubuntu server IP and Port 3000:
 
 ```cpp
 #include <WiFi.h>
@@ -335,8 +335,8 @@ Trong code C++ của vi điều khiển ESP32, cấu hình IP máy chủ Ubuntu 
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
 
-// Địa chỉ IP của máy chủ Ubuntu và Cổng 3000
-const char* serverHost = "172.30.1.41"; // Hoặc IP Public của Server
+// Ubuntu server IP address and Port 3000
+const char* serverHost = "172.30.1.41"; // Or your server's Public IP
 const uint16_t serverPort = 3000;
 
 WiFiClient client;
@@ -356,36 +356,36 @@ void loop() {
         Serial.println("Connecting to Socket Gateway...");
         client.connect(serverHost, serverPort);
     } else {
-        // Chuỗi dữ liệu UURT mô phỏng
+        // Sample UURT telemetry packet
         String packet = "UURT,100:{\"cps\":\"45\",\"doserate\":\"0.08\",\"neutron\":\"0.00\",\"Action\":\"SA1\"}";
         client.println(packet);
-        delay(1000); // Gửi gói tin mỗi 1 giây
+        delay(1000); // Send packet every 1 second
     }
 }
 ```
 
 ---
 
-# PHẦN VII: KHẮC PHỤC SỰ CỐ THƯỜNG GẶP (TROUBLESHOOTING)
+# PART VII: TROUBLESHOOTING
 
-### 1. Không mở được Web `http://<IP>:3001` từ trình duyệt
-- Kiểm tra xem tiến trình server có đang chạy không: `pm2 status`.
-- Kiểm tra firewall trên server: `sudo ufw status`. Cần đảm bảo có dòng `3001/tcp ALLOW`.
-- Nếu dùng Cloud VPS (AWS, GCP, DigitalOcean...): Kiểm tra phần **Security Groups / Inbound Rules** trên Web Console của nhà cung cấp đã mở cổng 3001 chưa.
+### 1. Cannot open `http://<IP>:3001` in a browser
+- Check whether the server process is running: `pm2 status`.
+- Check the server firewall: `sudo ufw status` (ensure `3001/tcp ALLOW` is listed).
+- If using a cloud VPS (AWS, GCP, DigitalOcean, etc.), verify that port 3001 is allowed in your cloud provider's **Security Groups / Inbound Rules**.
 
-### 2. Thiết bị phần cứng không gửi được dữ liệu tới Cổng 3000
-- Kiểm tra cổng 3000 có đang lắng nghe: `sudo netstat -tlpn | grep 3000` (hoặc `ss -tulpn | grep 3000`).
-- Từ máy tính khác, gõ lệnh kiểm tra kết nối cổng: `nc -zv <IP_SERVER> 3000` hoặc `telnet <IP_SERVER> 3000`.
+### 2. Hardware device cannot send data to Port 3000
+- Check if Port 3000 is listening: `sudo netstat -tlpn | grep 3000` (or `ss -tulpn | grep 3000`).
+- From another machine, test TCP connectivity: `nc -zv <SERVER_IP> 3000` or `telnet <SERVER_IP> 3000`.
 
-### 3. Kiểm thử đẩy dữ liệu giả lập từ máy tính cá nhân
-Trong thư mục dự án trên máy tính của bạn, có thể chạy script kiểm thử trỏ trực tiếp đến IP của server Ubuntu:
+### 3. Test simulated data push from a local computer
+From your local project folder, run the test script pointing to your Ubuntu server IP:
 ```bash
-node scripts/test_device_push.js <IP_UBUNTU_SERVER>
+node scripts/test_device_push.js <UBUNTU_SERVER_IP>
 ```
-Nếu màn hình Web Dashboard lập tức hiển thị IP thiết bị và tư thế nhảy số, nghĩa là hệ thống đã hoạt động hoàn hảo 100%.
+If the Web Dashboard immediately displays the device IP and updates the live posture, the deployment is working properly.
 
-### 4. Xem log chi tiết trên Server
+### 4. View Detailed Server Logs
 ```bash
-# Xem 100 dòng log gần nhất
+# View the latest 100 log lines
 pm2 logs imu-server --lines 100
 ```
